@@ -287,7 +287,7 @@ export const CATALOG: CatalogItem[] = [
   // DIY Solar & Cold Storage (Phase 3)
   {
     id: "solar_panel",
-    name: "Panel Surya 150 Wp",
+    name: "Panel Surya 380 Wp",
     shortDesc: "Menghasilkan listrik siang hari (PLTS)",
     category: "solar",
     cost: 420000,
@@ -295,9 +295,9 @@ export const CATALOG: CatalogItem[] = [
   {
     id: "solar_battery",
     name: "Bank Aki / Baterai",
-    shortDesc: "Menyimpan surplus daya 600 Wh untuk malam",
+    shortDesc: "Menyimpan surplus daya 1.200 Wh untuk malam",
     category: "solar",
-    cost: 290000,
+    cost: 180000,
   },
   {
     id: "solar_inverter",
@@ -309,10 +309,10 @@ export const CATALOG: CatalogItem[] = [
   {
     id: "therm_ac",
     name: "Unit AC Split 2005",
-    shortDesc: "Mendinginkan ruangan (320 W, butuh listrik)",
+    shortDesc: "Mendinginkan ruangan (165 W aktif / 25 W idle)",
     category: "solar",
     cost: 680000,
-    wattage: 320,
+    wattage: 165,
     requiresPower: true,
   },
   {
@@ -411,7 +411,7 @@ export const ITEM_WATTAGE: Partial<Record<ItemId, number>> = {
   crt_tv: 90,
   radio_portable: 15,
   mini_fridge: 110,
-  ac_unit: 320,
+  ac_unit: 165,
 };
 
 export const ITEM_LABELS: Record<ItemId, string> = {
@@ -423,8 +423,8 @@ export const ITEM_LABELS: Record<ItemId, string> = {
   wall_switch: "Saklar",
   light_bulb: "Lampu",
   power_outlet: "Stop Kontak",
-  panel_surya: "Panel Surya 150Wp",
-  bank_aki: "Bank Aki 600Wh",
+  panel_surya: "Panel Surya 380Wp",
+  bank_aki: "Bank Aki 1200Wh",
   inverter_box: "Kotak Sakelar PLTS",
   ac_unit: "Unit AC Split",
   rak_simpan: "Rak Penyimpanan",
@@ -448,6 +448,33 @@ export const ITEM_LABELS: Record<ItemId, string> = {
   for_sale_sign: "Papan Tanah Dijual",
   neighbor_prop: "Rumah Tetangga",
 };
+
+export function getItemCost(itemId: ItemId): number {
+  if (itemId === "for_sale_sign" || itemId === "neighbor_prop") return 0;
+  const entry = CATALOG.find((c) => toolToItemId(c.id) === itemId);
+  return entry?.cost ?? 0;
+}
+
+export function getFloorCost(floor: string): number {
+  switch (floor) {
+    case "foundation": return CATALOG_MAP["floor_foundation"]?.cost ?? 0;
+    case "semen_plester": return CATALOG_MAP["floor_semen"]?.cost ?? 0;
+    case "keramik_polos": return CATALOG_MAP["floor_keramik"]?.cost ?? 0;
+    case "tilled_soil": return CATALOG_MAP["garden_soil"]?.cost ?? 0;
+    default: return 0;
+  }
+}
+
+export function getWallCost(wall: string): number {
+  switch (wall) {
+    case "bilik_bambu": return CATALOG_MAP["wall_bilik"]?.cost ?? 0;
+    case "batako": return CATALOG_MAP["wall_batako"]?.cost ?? 0;
+    case "bata_merah": return CATALOG_MAP["wall_bata"]?.cost ?? 0;
+    case "door": return CATALOG_MAP["wall_door"]?.cost ?? 0;
+    case "window": return CATALOG_MAP["wall_window"]?.cost ?? 0;
+    default: return 0;
+  }
+}
 
 export function toolToItemId(tool: ToolId): ItemId | null {
   switch (tool) {

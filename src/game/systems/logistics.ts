@@ -122,11 +122,14 @@ export function stepPickupTruck(state: GameState, deltaSec: number): void {
   } else if (truck.phase === "unloading") {
     truck.unloadTimer -= deltaSec;
     if (truck.unloadTimer <= 0) {
-      // Unload to outdoor drop-off (or directly into warehouse if no rain + built)
-      state.materialsOutdoor.semen += truck.cargo.semen;
-      state.materialsOutdoor.pasir += truck.cargo.pasir;
-      state.materialsOutdoor.bata_merah += truck.cargo.bata_merah;
-      state.materialsOutdoor.kabel += truck.cargo.kabel;
+      // Unload directly into warehouse when a roofed gudang_material exists; else outdoor drop-off
+      const target = hasRoofedWarehouse(state)
+        ? state.materialsWarehouse
+        : state.materialsOutdoor;
+      target.semen += truck.cargo.semen;
+      target.pasir += truck.cargo.pasir;
+      target.bata_merah += truck.cargo.bata_merah;
+      target.kabel += truck.cargo.kabel;
       truck.cargo = { semen: 0, pasir: 0, bata_merah: 0, kabel: 0 };
       truck.phase = "leaving";
       soundEngine.playPlace();
@@ -149,6 +152,33 @@ export function stepRainCementDamage(state: GameState, deltaHours: number): void
   }
 }
 
+export function getBlueprintDurationSec(tool: ToolId): number {
+  switch (tool) {
+    case "floor_foundation":
+    case "floor_semen":
+    case "floor_keramik":
+      return 4;
+    case "wall_batako":
+    case "wall_bata":
+    case "wall_bilik":
+    case "wall_door":
+    case "wall_window":
+    case "elec_wire":
+    case "plumb_pipe_clean":
+    case "plumb_pipe_waste":
+      return 6;
+    case "log_gudang":
+      return 10;
+    case "solar_panel":
+    case "solar_battery":
+    case "solar_inverter":
+    case "therm_ac":
+      return 12;
+    default:
+      return 10;
+  }
+}
+
 export function createBlueprint(
   state: GameState,
   tx: number,
@@ -164,7 +194,6 @@ export function createBlueprint(
   if (state.money < cat.cost) {
     return { ok: false, msg: `Saldo tidak cukup (${formatRp(cat.cost)}).` };
   }
-  // Consume from warehouse first if available, else queue waiting for materials
   if (!hasEnoughMaterials(state.materialsWarehouse, req)) {
     return {
       ok: false,
@@ -181,13 +210,40 @@ export function createBlueprint(
     y: ty,
     tool,
     label: cat.name,
-    requiredMaterials: req,
+    requiredMaterials: { ...req },
     progress: 0,
-    durationSec: 6,
+    durationSec: getBlueprintDurationSec(tool),
   };
   state.blueprints.push(bp);
   soundEngine.playClick();
   return { ok: true, msg: `Cetak biru ${cat.name} ditambahkan ke antrean.` };
+}
+
+export function cancelBlueprint(
+  state: GameState,
+  bp: ConstructionBlueprint
+): { ok: boolean; msg: string } {
+  const cat = CATALOG_MAP[bp.tool];
+  const refund = cat?.cost ?? 0;
+  state.money += refund;
+  state.dailyIncome += refund;
+  state.materialsWarehouse.semen += bp.requiredMaterials.semen;
+  state.materialsWarehouse.pasir += bp.requiredMaterials.pasir;
+  state.materialsWarehouse.bata_merah += bp.requiredMaterials.bata_merah;
+  state.materialsWarehouse.kabel += bp.requiredMaterials.kabel;
+  state.blueprints = state.blueprints.filter((b) => b.id !== bp.id);
+  if (state.dot.targetBlueprintId === bp.id) {
+    state.dot.targetBlueprintId = null;
+    state.dot.activity = "idle";
+  }
+  if (state.builderNpc.targetBlueprintId === bp.id) {
+    state.builderNpc.targetBlueprintId = null;
+  }
+  soundEngine.playClick();
+  return {
+    ok: true,
+    msg: `Cetak biru ${bp.label} dibatalkan (+${formatRp(refund)} & material kembali).`,
+  };
 }
 
 export function completeBlueprint(state: GameState, bp: ConstructionBlueprint): void {
@@ -218,7 +274,12 @@ export function completeBlueprint(state: GameState, bp: ConstructionBlueprint): 
       const itemId = toolToItemId(bp.tool);
       if (itemId) {
         tile.item = itemId;
-        if (itemId === "solar_panel" as never || itemId === "panel_surya" || itemId === "inverter_box" || itemId === "ac_unit") {
+        if (
+          itemId === "panel_surya" ||
+          itemId === "bank_aki" ||
+          itemId === "inverter_box" ||
+          itemId === "ac_unit"
+        ) {
           tile.hasWire = true;
         }
       }
@@ -226,11 +287,11 @@ export function completeBlueprint(state: GameState, bp: ConstructionBlueprint): 
     }
   }
   state.blueprints = state.blueprints.filter((b) => b.id !== bp.id);
-  recomputeUtilities(state, false);
+  recomputeUtilities(state, true);
   soundEngine.playPlace();
 }
 
-export function stepBuilderNpc(state: GameState, deltaMinutes: number, realDeltaSec: number): void {
+export function stepBuilderNpc(state: GameState, deltaMinutes: number, _realDeltaSec?: number): void {
   const npc = state.builderNpc;
   const hr = state.minuteOfDay / 60;
   const workHours = hr >= 8 && hr < 16;
@@ -265,9 +326,17 @@ export function stepBuilderNpc(state: GameState, deltaMinutes: number, realDelta
     return;
   }
 
-  // Haul outdoor materials to warehouse if present
-  if (totalOutdoorStock(state.materialsOutdoor) > 0) {
+  // Haul outdoor materials to warehouse ONLY if roofed warehouse exists, and walk to front gate first
+  if (totalOutdoorStock(state.materialsOutdoor) > 0 && hasRoofedWarehouse(state)) {
+    const gateX = 16;
+    const gateY = 18;
+    if (Math.hypot(npc.x - gateX, npc.y - gateY) > 1.5) {
+      npc.path = findPath(state, npc.x, npc.y, gateX, gateY);
+      npc.activityLabel = "Menuju tumpukan material di gerbang";
+      return;
+    }
     npc.activityLabel = "Mengangkut material ke gudang";
+    npc.workedToday = true;
     state.materialsWarehouse.semen += state.materialsOutdoor.semen;
     state.materialsWarehouse.pasir += state.materialsOutdoor.pasir;
     state.materialsWarehouse.bata_merah += state.materialsOutdoor.bata_merah;
@@ -277,16 +346,20 @@ export function stepBuilderNpc(state: GameState, deltaMinutes: number, realDelta
     return;
   }
 
-  // Build active blueprint
+  // Build active blueprint driven by simulation deltaMinutes
   if (state.blueprints.length > 0) {
     const bp = state.blueprints[0];
     if (Math.hypot(npc.x - bp.x, npc.y - bp.y) > 1.3) {
       npc.path = findPath(state, npc.x, npc.y, bp.x, bp.y);
       npc.activityLabel = `Menuju cetak biru ${bp.label}`;
+      npc.targetBlueprintId = bp.id;
       return;
     }
     npc.activityLabel = `Membangun ${bp.label}`;
-    bp.progress += (realDeltaSec / bp.durationSec) * 100 * 1.4;
+    npc.targetBlueprintId = bp.id;
+    npc.workedToday = true;
+    const progressPerMin = 100 / (bp.durationSec * 4);
+    bp.progress += deltaMinutes * progressPerMin * 1.4;
     if (state.tickCount % 25 === 0) soundEngine.playHammer();
     if (bp.progress >= 100) {
       completeBlueprint(state, bp);
@@ -294,5 +367,6 @@ export function stepBuilderNpc(state: GameState, deltaMinutes: number, realDelta
     return;
   }
 
+  npc.targetBlueprintId = null;
   npc.activityLabel = "Menunggu cetak biru";
 }

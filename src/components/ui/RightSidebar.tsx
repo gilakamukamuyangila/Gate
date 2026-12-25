@@ -12,7 +12,8 @@ import {
   User,
 } from "lucide-react";
 import { useState } from "react";
-import { CROP_INFO, formatRp } from "@/game/data/catalog";
+import { CROP_INFO, formatRp, ITEM_LABELS } from "@/game/data/catalog";
+import { getTilePowerOffReason } from "@/game/engine/simulation";
 import { CropType, GameState } from "@/game/types";
 
 interface RightSidebarProps {
@@ -112,6 +113,63 @@ export function RightSidebar({
 
       {/* Content */}
       <div className="flex-1 overflow-y-auto p-3 space-y-4">
+        {(() => {
+          const sel = state.selectedTilePos;
+          const tile = sel ? state.tiles[sel.y]?.[sel.x] : null;
+          if (!tile) return null;
+          const powerOffReason = getTilePowerOffReason(state, tile);
+          const roomTemp =
+            typeof tile.roomTempC === "number"
+              ? `${tile.roomTempC.toFixed(1)}°C`
+              : `${state.outdoorTempC.toFixed(1)}°C (luar)`;
+          const cleanWaterLabel = tile.hasWater
+            ? tile.waterPressure === "ok"
+              ? "Mengalir (OK)"
+              : "Tekanan Rendah"
+            : "Tidak Ada";
+          const wasteLabel = tile.hasDrainage
+            ? tile.drainToDitch
+              ? "Ke Selokan"
+              : "Ke Septic Tank"
+            : "Tidak Terhubung";
+
+          return (
+            <div className="p-2.5 bg-hud-bg border border-hud-accent/60 rounded space-y-1 text-[11px] font-mono">
+              <div className="flex items-center justify-between text-[10px] uppercase text-hud-accent font-bold">
+                <span>Inspektor Ubin ({tile.x}, {tile.y})</span>
+                {tile.item && <span className="text-hud-text">{ITEM_LABELS[tile.item]}</span>}
+              </div>
+              <div className="flex justify-between">
+                <span className="text-hud-muted">Lantai / Dinding:</span>
+                <span>
+                  {tile.floor} / {tile.wall}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-hud-muted">Suhu Ruang:</span>
+                <span>{roomTemp}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-hud-muted">Listrik:</span>
+                <span className={tile.powered ? "text-hud-ok" : "text-hud-danger text-right"}>
+                  {tile.powered ? "ON (Berdaya)" : powerOffReason || "Mati"}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-hud-muted">Air Bersih:</span>
+                <span className={tile.hasWater ? "text-hud-water" : "text-hud-muted"}>
+                  {cleanWaterLabel}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-hud-muted">Limbah:</span>
+                <span className={tile.hasDrainage ? "text-hud-ok" : "text-hud-muted"}>
+                  {wasteLabel}
+                </span>
+              </div>
+            </div>
+          );
+        })()}
         {tab === "tasks" ? (
           <>
             {/* Unpaid Monthly PLN Bills */}

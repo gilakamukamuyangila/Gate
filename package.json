@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "test": "node -e \"require('fs').rmSync('/tmp/k2005-test',{recursive:true,force:true})\" && npx tsc tests/engine.test.ts --outDir /tmp/k2005-test --module commonjs --moduleResolution node --target ES2020 --esModuleInterop --skipLibCheck && node --test /tmp/k2005-test/tests/engine.test.js && node -e \"require('fs').rmSync('/tmp/k2005-test',{recursive:true,force:true})\""
   },
   "dependencies": {
     "lucide-react": "^0.469.0",

@@ -1,6 +1,28 @@
 import { soundEngine } from "../audio/soundEngine";
 import { ITEM_WATTAGE } from "../data/catalog";
-import { GameState, Tile } from "../types";
+import { CircuitZoneId, GameState, ItemId, Tile } from "../types";
+
+export function getItemCircuitZone(item: ItemId | null): CircuitZoneId | null {
+  if (!item) return null;
+  if (item === "light_bulb" || item === "crt_tv" || item === "radio_portable") {
+    return "rumah";
+  }
+  if (item === "ac_unit" || item === "mini_fridge") {
+    return "pendingin";
+  }
+  if (item === "water_pump") {
+    return "pompa";
+  }
+  return null;
+}
+
+export function getEffectiveAcWatt(state: GameState, tile: Tile): number {
+  if (tile.roomId !== undefined) {
+    const room = state.rooms.find((r) => r.id === tile.roomId);
+    if (room && room.tempC <= 18) return 25; // Thermostat idle fan draw
+  }
+  return ITEM_WATTAGE.ac_unit ?? 165;
+}
 
 const DIRS = [
   [1, 0],
@@ -26,7 +48,11 @@ function isConductive(t: Tile): boolean {
     t.item === "water_pump" ||
     t.item === "crt_tv" ||
     t.item === "radio_portable" ||
-    t.item === "mini_fridge"
+    t.item === "mini_fridge" ||
+    t.item === "ac_unit" ||
+    t.item === "panel_surya" ||
+    t.item === "bank_aki" ||
+    t.item === "inverter_box"
   );
 }
 
@@ -143,20 +169,33 @@ export function recomputeUtilities(state: GameState, preserveTrip = true): void 
 
   let totalLoad = 0;
   let poweredDevices = 0;
-  const activeGrid = hasMeter && hasMcb && mcbConnected && !state.plnDisconnected;
+  const circuits = state.solar?.circuits ?? { rumah: true, pendingin: true, pompa: true };
+  const pltsBlackout = Boolean(state.solar?.mode === "plts" && state.solar?.pltsBlackout);
+  const pltsOffGridActive = Boolean(
+    state.solar?.mode === "plts" &&
+      state.solar?.hasInverter &&
+      (state.solar.panelCount > 0 || state.solar.batteryCount > 0)
+  );
+  const activeGrid =
+    (hasMeter && hasMcb && mcbConnected && !state.plnDisconnected) || pltsOffGridActive;
 
   if (activeGrid) {
     for (const d of electricDevices) {
-      if (energized.has(`${d.x},${d.y}`)) {
+      if (!energized.has(`${d.x},${d.y}`)) continue;
+      const zone = getItemCircuitZone(d.item);
+      if (zone && !circuits[zone]) continue;
+      if (d.item === "ac_unit") {
+        totalLoad += getEffectiveAcWatt(state, d);
+      } else {
         totalLoad += ITEM_WATTAGE[d.item!] ?? 0;
       }
     }
   }
 
-  let tripped = preserveTrip ? state.electrical.mcbTripped : false;
-  if (activeGrid && totalLoad > mcbCapacity) {
+  let tripped = preserveTrip ? wasTripped : false;
+  if (activeGrid && !pltsBlackout && mcbCapacity > 0 && totalLoad > mcbCapacity) {
     tripped = true;
-  } else if (activeGrid && totalLoad <= mcbCapacity && !preserveTrip) {
+  } else if (!preserveTrip && totalLoad <= mcbCapacity) {
     tripped = false;
   }
 
@@ -164,10 +203,16 @@ export function recomputeUtilities(state: GameState, preserveTrip = true): void 
     soundEngine.playBreakerTrip();
   }
 
-  if (activeGrid && !tripped) {
+  if (activeGrid && !tripped && !pltsBlackout) {
     for (const key of energized) {
       const [xs, ys] = key.split(",");
-      tiles[Number(ys)][Number(xs)].powered = true;
+      const t = tiles[Number(ys)][Number(xs)];
+      const zone = getItemCircuitZone(t.item);
+      if (zone && !circuits[zone]) {
+        t.powered = false;
+      } else {
+        t.powered = true;
+      }
     }
     for (const d of electricDevices) {
       if (d.powered) poweredDevices++;

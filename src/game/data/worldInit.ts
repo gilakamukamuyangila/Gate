@@ -179,7 +179,7 @@ export function createInitialGameState(): GameState {
   tiles[17][22].item = "dining_set";
 
   return {
-    version: 2,
+    version: 3,
     mapWidth: MAP_WIDTH,
     mapHeight: MAP_HEIGHT,
     tiles,
@@ -273,7 +273,7 @@ export function createInitialGameState(): GameState {
     lastNarrativeEventDay: 1,
     cropsHarvestedTotal: 0,
     // Phase 3 state
-    materialsWarehouse: { semen: 8, pasir: 8, bata_merah: 10, kabel: 8 },
+    materialsWarehouse: { semen: 4, pasir: 4, bata_merah: 6, kabel: 4 },
     materialsOutdoor: { semen: 0, pasir: 0, bata_merah: 0, kabel: 0 },
     semenMembatu: 0,
     deliveryTruck: {
@@ -287,13 +287,14 @@ export function createInitialGameState(): GameState {
     blueprints: [],
     builderNpc: {
       hired: false,
-      dailyWage: 45000,
+      dailyWage: 20000,
       active: false,
       x: 10,
       y: 20,
       path: [],
       activityLabel: "Siap disewa",
       targetBlueprintId: null,
+      workedToday: false,
     },
     solar: {
       mode: "hybrid",
@@ -311,6 +312,8 @@ export function createInitialGameState(): GameState {
       circuits: { rumah: true, pendingin: true, pompa: true },
       lowBatteryCutoffPct: 20,
       autoShedActive: false,
+      pltsBlackout: false,
+      manualCircuitOverride: false,
       switchBoxOpen: false,
     },
     rooms: [],
@@ -318,5 +321,6 @@ export function createInitialGameState(): GameState {
     doorPuffs: [],
     pantryFreshness: { kangkung: 95, cabai_rawit: 95, tomat: 95, singkong: 98 },
     materialShopOpen: false,
+    selectedTilePos: null,
   };
 }

@@ -74,6 +74,18 @@ export function SwitchBoxModal({
             </div>
           </div>
 
+          {s.mode === "plts" && s.pltsBlackout && (
+            <div className="px-2.5 py-2 bg-red-950/60 border border-red-600/80 rounded text-[11px] text-red-200 font-semibold">
+              PADAM PLTS: Daya surya &amp; baterai 0% tidak cukup menanggung beban! Pindah ke Hybrid Auto atau matikan sebagian jalur.
+            </div>
+          )}
+
+          {s.autoShedActive && (
+            <div className="px-2.5 py-2 bg-amber-950/60 border border-amber-500/80 rounded text-[11px] text-amber-200">
+              Auto-Shed aktif: Jalur Rumah &amp; Pompa diputus sementara untuk melindungi pendingin. Pulih otomatis saat aki ≥ {s.lowBatteryCutoffPct + 5}%.
+            </div>
+          )}
+
           {s.acSpikeW > 0 && (
             <div className="px-2.5 py-1.5 bg-sky-950/50 border border-sky-600/60 rounded text-[11px] text-sky-200">
               Lonjakan kompresor AC (+{s.acSpikeW} W) karena pintu ruang pendingin baru dibuka!

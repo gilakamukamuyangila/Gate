@@ -1,5 +1,6 @@
 import { soundEngine } from "../audio/soundEngine";
 import { CropType, GameState, RoomInfo, Tile } from "../types";
+import { getEffectiveAcWatt, recomputeUtilities } from "./utilities";
 
 const DIRS = [
   [1, 0],
@@ -10,9 +11,7 @@ const DIRS = [
 
 function isRoomInteriorTile(t: Tile): boolean {
   return (
-    (t.floor === "semen_plester" ||
-      t.floor === "keramik_polos" ||
-      t.floor === "foundation") &&
+    (t.floor === "semen_plester" || t.floor === "keramik_polos") &&
     t.wall === "none" &&
     (t.zone === "player_plot" || t.zone === "expandable_plot")
   );
@@ -25,7 +24,7 @@ function getWallInsulation(wall: Tile["wall"]): number {
     case "bilik_bambu": return 0.25;
     case "window": return 0.35;
     case "door": return 0.45;
-    default: return 0.3;
+    default: return 0.0;
   }
 }
 
@@ -45,7 +44,7 @@ export function computeSolarOutputW(state: GameState, panelCount: number): numbe
   const curve = Math.sin(((hr - 6) / 12) * Math.PI); // 0..1..0 peaking at noon
   const weatherFactor =
     state.weather === "hujan" ? 0.2 : state.weather === "mendung" ? 0.48 : 1.0;
-  return Math.round(panelCount * 150 * curve * weatherFactor);
+  return Math.round(panelCount * 380 * curve * weatherFactor);
 }
 
 export function stepSolarGrid(state: GameState, deltaHours: number): { plnDrawWh: number } {
@@ -65,7 +64,7 @@ export function stepSolarGrid(state: GameState, deltaHours: number): { plnDrawWh
   s.panelCount = panelCount;
   s.batteryCount = batteryCount;
   s.hasInverter = hasInverter;
-  s.batteryCapWh = batteryCount * 600;
+  s.batteryCapWh = batteryCount * 1200;
   if (s.batteryWh > s.batteryCapWh) s.batteryWh = s.batteryCapWh;
 
   // Decay AC door-spill spike
@@ -76,19 +75,25 @@ export function stepSolarGrid(state: GameState, deltaHours: number): { plnDrawWh
 
   s.solarOutputW = hasInverter ? computeSolarOutputW(state, panelCount) : 0;
 
-  // Compute load respecting circuit toggles
+  // Compute load respecting circuit toggles and AC thermostat cycling
   let houseLoadW = 0;
   for (let y = 0; y < state.mapHeight; y++) {
     for (let x = 0; x < state.mapWidth; x++) {
       const t = state.tiles[y][x];
-      if (!t.powered || !t.item) continue;
+      if (!t.item) continue;
+      const isEnergizedOrPlts = t.powered || (s.mode === "plts" && s.pltsBlackout);
+      if (!isEnergizedOrPlts) continue;
       if (t.item === "light_bulb" || t.item === "crt_tv" || t.item === "radio_portable") {
         if (s.circuits.rumah) {
           houseLoadW += t.item === "light_bulb" ? 20 : t.item === "crt_tv" ? 90 : 15;
         }
-      } else if (t.item === "ac_unit" || t.item === "mini_fridge") {
+      } else if (t.item === "ac_unit") {
         if (s.circuits.pendingin) {
-          houseLoadW += t.item === "ac_unit" ? 320 : 110;
+          houseLoadW += getEffectiveAcWatt(state, t);
+        }
+      } else if (t.item === "mini_fridge") {
+        if (s.circuits.pendingin) {
+          houseLoadW += 110;
         }
       } else if (t.item === "water_pump") {
         if (s.circuits.pompa) houseLoadW += 125;
@@ -100,6 +105,9 @@ export function stepSolarGrid(state: GameState, deltaHours: number): { plnDrawWh
 
   let plnDrawWh = 0;
   const activePlts = hasInverter && (panelCount > 0 || batteryCount > 0);
+  const prevBlackout = Boolean(s.pltsBlackout);
+  const prevAutoShed = Boolean(s.autoShedActive);
+  let nextBlackout = false;
 
   if (activePlts && s.mode !== "pln") {
     const netWh = s.netFlowW * deltaHours;
@@ -114,26 +122,50 @@ export function stepSolarGrid(state: GameState, deltaHours: number): { plnDrawWh
         s.batteryWh = 0;
         if (s.mode === "hybrid" && !state.plnDisconnected) {
           plnDrawWh = deficitWh;
+        } else if (s.mode === "plts") {
+          nextBlackout = s.houseLoadW > 0;
         }
       }
     }
+  } else if (s.mode === "plts" && !activePlts) {
+    nextBlackout = s.houseLoadW > 0;
   } else if (!state.plnDisconnected && !state.electrical.mcbTripped) {
     plnDrawWh = s.houseLoadW * deltaHours;
   }
 
+  s.pltsBlackout = nextBlackout;
   s.batteryPct = s.batteryCapWh > 0 ? Math.round((s.batteryWh / s.batteryCapWh) * 100) : 0;
 
-  // Low-battery auto-cutoff protects cold storage AC circuit
-  if (activePlts && s.batteryCapWh > 0 && s.batteryPct <= s.lowBatteryCutoffPct) {
-    if (!s.autoShedActive) {
-      s.autoShedActive = true;
-      s.circuits.rumah = false;
-      s.circuits.pompa = false;
+  // Low-battery auto-cutoff ONLY when running off-grid (PLTS mode or PLN disconnected)
+  const isOffGrid = s.mode === "plts" || state.plnDisconnected;
+  if (isOffGrid && activePlts && s.batteryCapWh > 0) {
+    if (s.batteryPct <= s.lowBatteryCutoffPct && !s.manualCircuitOverride) {
+      if (!s.autoShedActive) {
+        s.autoShedActive = true;
+        s.circuits.rumah = false;
+        s.circuits.pompa = false;
+      }
+    } else if (
+      s.autoShedActive &&
+      (s.batteryPct >= s.lowBatteryCutoffPct + 5 || s.solarOutputW >= s.houseLoadW)
+    ) {
+      s.autoShedActive = false;
+      s.manualCircuitOverride = false;
+      s.circuits.rumah = true;
+      s.circuits.pompa = true;
+    } else if (s.batteryPct >= s.lowBatteryCutoffPct + 5) {
+      s.manualCircuitOverride = false;
     }
-  } else if (s.autoShedActive && s.batteryPct > s.lowBatteryCutoffPct + 10) {
+  } else if (s.autoShedActive) {
+    // Switching back to hybrid/PLN with grid available releases auto-shed immediately
     s.autoShedActive = false;
+    s.manualCircuitOverride = false;
     s.circuits.rumah = true;
     s.circuits.pompa = true;
+  }
+
+  if (prevBlackout !== s.pltsBlackout || prevAutoShed !== s.autoShedActive) {
+    recomputeUtilities(state, true);
   }
 
   return { plnDrawWh };
@@ -176,7 +208,12 @@ export function stepRoomThermodynamics(state: GameState, deltaHours: number): vo
         for (const [dx, dy] of DIRS) {
           const nx = cur.x + dx;
           const ny = cur.y + dy;
-          if (nx < 0 || ny < 0 || nx >= state.mapWidth || ny >= state.mapHeight) continue;
+          if (nx < 0 || ny < 0 || nx >= state.mapWidth || ny >= state.mapHeight) {
+            // Open map boundary decays insulation toward 0
+            insSum += 0;
+            insCount++;
+            continue;
+          }
           const nt = state.tiles[ny][nx];
           if (nt.wall !== "none") {
             insSum += getWallInsulation(nt.wall);
@@ -184,14 +221,20 @@ export function stepRoomThermodynamics(state: GameState, deltaHours: number): vo
             continue;
           }
           const nk = `${nx},${ny}`;
-          if (!visited.has(nk) && isRoomInteriorTile(nt)) {
-            visited.add(nk);
-            queue.push(nt);
+          if (isRoomInteriorTile(nt)) {
+            if (!visited.has(nk)) {
+              visited.add(nk);
+              queue.push(nt);
+            }
+          } else {
+            // Unenclosed edge exposed to exterior decays insulation toward 0
+            insSum += 0;
+            insCount++;
           }
         }
       }
 
-      const insulation = insCount > 0 ? Math.min(0.92, insSum / insCount) : 0.2;
+      const insulation = insCount > 0 ? Math.max(0, Math.min(0.92, insSum / insCount)) : 0;
       const curTemp = tempSum / roomTiles.length;
       const heatOffset = hasStove ? 3.5 : 0;
       const targetTempC = acPowered ? 13 : state.outdoorTempC + heatOffset;
@@ -220,6 +263,17 @@ export function stepRoomThermodynamics(state: GameState, deltaHours: number): vo
 
   state.rooms = rooms;
 
+  // Clear roomId/roomTempC for non-interior tiles (e.g. demolished rooms or raw foundation)
+  for (let y = 0; y < state.mapHeight; y++) {
+    for (let x = 0; x < state.mapWidth; x++) {
+      const t = state.tiles[y][x];
+      if (!isRoomInteriorTile(t)) {
+        t.roomId = undefined;
+        t.roomTempC = undefined;
+      }
+    }
+  }
+
   // Step door thermal puff visuals
   for (let i = state.doorPuffs.length - 1; i >= 0; i--) {
     state.doorPuffs[i].age += deltaHours * 60;
@@ -239,28 +293,44 @@ export function triggerDoorThermalSpill(state: GameState, doorX: number, doorY: 
     if (!nt.roomId || checked.has(nt.roomId)) continue;
     checked.add(nt.roomId);
     const room = state.rooms.find((r) => r.id === nt.roomId);
-    if (room && room.acPowered && room.tempC < state.outdoorTempC - 3) {
-      // Cold air spills out when door opens
-      room.tempC = Math.min(state.outdoorTempC, room.tempC + 2.4);
+    // Only trigger spike when AC is actively cooling and room temp > 20C
+    if (room && room.acPowered && room.tempC > 20) {
+      room.tempC = Math.min(state.outdoorTempC, room.tempC + 2.0);
       for (const rt of room.tiles) {
         state.tiles[rt.y][rt.x].roomTempC = room.tempC;
       }
-      state.solar.acSpikeW = Math.max(state.solar.acSpikeW, 110);
-      state.solar.acSpikeTimer = 25;
+      state.solar.acSpikeW = Math.max(state.solar.acSpikeW, 60);
+      state.solar.acSpikeTimer = 10;
       state.doorPuffs.push({ x: doorX, y: doorY, age: 0, maxAge: 28 });
       soundEngine.playThermalHiss();
     }
   }
 }
 
-export function stepFoodFreshness(state: GameState, deltaHours: number): void {
-  // Check coldest room containing a Rak Penyimpanan
-  let bestTemp = state.outdoorTempC;
-  for (const r of state.rooms) {
-    if (r.hasRack && r.tempC < bestTemp) bestTemp = r.tempC;
+function hasPoweredMiniFridge(state: GameState): boolean {
+  for (let y = 0; y < state.mapHeight; y++) {
+    for (let x = 0; x < state.mapWidth; x++) {
+      const t = state.tiles[y][x];
+      if (t.item === "mini_fridge" && t.powered && state.solar.circuits.pendingin) {
+        return true;
+      }
+    }
   }
-  const hasColdStorage = bestTemp <= 18;
-  const decayPerHour = hasColdStorage ? 0.25 : bestTemp <= 25 ? 1.1 : 2.3;
+  return false;
+}
+
+export function stepFoodFreshness(state: GameState, deltaHours: number): void {
+  let hasColdRack = false;
+  for (const r of state.rooms) {
+    if (r.hasRack && r.tempC <= 18) {
+      hasColdRack = true;
+      break;
+    }
+  }
+  const hasFridge = hasPoweredMiniFridge(state);
+
+  // Baseline uncooled: 1.0%/hr; mini_fridge: 60% slower (0.4%/hr); AC cold rack: 85% slower (0.15%/hr)
+  const decayPerHour = hasColdRack ? 0.15 : hasFridge ? 0.4 : 1.0;
   const crops: CropType[] = ["kangkung", "cabai_rawit", "tomat", "singkong"];
   for (const c of crops) {
     if ((state.pantry[c] ?? 0) <= 0) {

@@ -1,9 +1,19 @@
 import { soundEngine } from "../audio/soundEngine";
-import { CATALOG_MAP, CROP_INFO, formatRp, toolToCropType, toolToItemId } from "../data/catalog";
+import {
+  CATALOG_MAP,
+  CROP_INFO,
+  formatRp,
+  getFloorCost,
+  getItemCost,
+  getWallCost,
+  toolToCropType,
+  toolToItemId,
+} from "../data/catalog";
 import { generateBuyerOrder } from "../data/tasks";
 import { EAST_PLOT } from "../data/worldInit";
 import { stepDotAI } from "../systems/dotAI";
 import {
+  cancelBlueprint,
   createBlueprint,
   getBlueprintMaterials,
   stepBuilderNpc,
@@ -15,8 +25,26 @@ import {
   stepRoomThermodynamics,
   stepSolarGrid,
 } from "../systems/solarAndThermal";
-import { recomputeUtilities } from "../systems/utilities";
-import { GameState, ToolId, WeatherType } from "../types";
+import { getItemCircuitZone, recomputeUtilities } from "../systems/utilities";
+import { GameState, Tile, ToolId, WeatherType } from "../types";
+
+export function getTilePowerOffReason(state: GameState, tile: Tile): string | null {
+  if (tile.powered) return null;
+  if (state.plnDisconnected && state.solar.mode !== "plts") {
+    return "Diputus PLN (Tagihan Menunggak)";
+  }
+  if (state.solar.mode === "plts" && state.solar.pltsBlackout) {
+    return "Baterai PLTS Habis";
+  }
+  if (state.electrical.mcbTripped) {
+    return "MCB Jeglek";
+  }
+  const zone = getItemCircuitZone(tile.item);
+  if (zone && !state.solar.circuits[zone]) {
+    return state.solar.autoShedActive ? "Jalur Dimatikan (Auto-Shed)" : "Jalur Dimatikan";
+  }
+  return "Belum Tersambung Kabel";
+}
 
 const DAYS_ID = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"];
 const MONTHS_ID = [
@@ -252,8 +280,9 @@ export function applyToolAtTile(
   }
   const tile = state.tiles[ty][tx];
 
-  // Select tool toggles switches, opens PLTS switch box, resets MCB, or harvests ripe crop manually
+  // Select tool records selection for Tile Inspector, toggles switches, opens PLTS switch box, resets MCB, or harvests ripe crop manually
   if (tool === "select") {
+    state.selectedTilePos = { x: tx, y: ty };
     if (tile.item === "inverter_box") {
       state.solar.switchBoxOpen = true;
       soundEngine.playClick();
@@ -297,39 +326,65 @@ export function applyToolAtTile(
   }
 
   if (tool === "demolish") {
+    // Check active blueprint first and cancel/refund cleanly
+    const bp = state.blueprints.find((b) => b.x === tx && b.y === ty);
+    if (bp) {
+      return cancelBlueprint(state, bp);
+    }
+
     let refunded = 0;
+    let changed = false;
+    const wireRefund = Math.round((CATALOG_MAP["elec_wire"]?.cost ?? 12000) * 0.5);
+    const cleanPipeRefund = Math.round((CATALOG_MAP["plumb_pipe_clean"]?.cost ?? 15000) * 0.5);
+    const wastePipeRefund = Math.round((CATALOG_MAP["plumb_pipe_waste"]?.cost ?? 15000) * 0.5);
+
     if (tile.crop) {
+      refunded += Math.round((CROP_INFO[tile.crop.type]?.seedCost ?? 0) * 0.5);
       tile.crop = null;
-      refunded += 3000;
+      changed = true;
     } else if (tile.item) {
+      if (tile.item === "for_sale_sign" || tile.item === "neighbor_prop") {
+        return { ok: false, msg: "Objek peta ini tidak dapat dibongkar." };
+      }
+      refunded += Math.round(getItemCost(tile.item) * 0.5);
       tile.item = null;
-      refunded += 15000;
+      changed = true;
     } else if (tile.hasWire && state.overlay === "electrical") {
       tile.hasWire = false;
-      refunded += 6000;
+      refunded += wireRefund;
+      changed = true;
     } else if ((tile.hasCleanPipe || tile.hasWastePipe) && state.overlay === "plumbing") {
+      if (tile.hasCleanPipe) refunded += cleanPipeRefund;
+      if (tile.hasWastePipe) refunded += wastePipeRefund;
       tile.hasCleanPipe = false;
       tile.hasWastePipe = false;
-      refunded += 8000;
+      changed = true;
     } else if (tile.wall !== "none") {
+      refunded += Math.round(getWallCost(tile.wall) * 0.5);
       tile.wall = "none";
-      refunded += 12000;
+      changed = true;
     } else if (tile.hasWire) {
       tile.hasWire = false;
-      refunded += 6000;
+      refunded += wireRefund;
+      changed = true;
     } else if (tile.hasCleanPipe || tile.hasWastePipe) {
+      if (tile.hasCleanPipe) refunded += cleanPipeRefund;
+      if (tile.hasWastePipe) refunded += wastePipeRefund;
       tile.hasCleanPipe = false;
       tile.hasWastePipe = false;
-      refunded += 8000;
+      changed = true;
     } else if (tile.floor !== "grass" && tile.floor !== "dirt") {
+      refunded += Math.round(getFloorCost(tile.floor) * 0.5);
       tile.floor = "grass";
       tile.hasRoof = false;
-      refunded += 10000;
+      changed = true;
     }
-    if (refunded > 0) {
-      state.money += refunded;
-      state.dailyIncome += refunded;
-      recomputeUtilities(state, false);
+    if (changed) {
+      if (refunded > 0) {
+        state.money += refunded;
+        state.dailyIncome += refunded;
+      }
+      recomputeUtilities(state, true);
       evaluateTasks(state);
       soundEngine.playClick();
       return { ok: true, msg: `Dibongkar (+${formatRp(refunded)})` };
@@ -457,7 +512,7 @@ export function applyToolAtTile(
 
   state.money -= catalogItem.cost;
   state.dailyExpense += catalogItem.cost;
-  recomputeUtilities(state, false);
+  recomputeUtilities(state, true);
   evaluateTasks(state);
   soundEngine.playPlace();
   return { ok: true };
@@ -571,8 +626,16 @@ export function stepSimulation(state: GameState, realDeltaSec: number): void {
     state.dailyIncome = 0;
     state.dailyExpense = 0;
 
-    // Daily village builder wage if hired
-    if (state.builderNpc.hired) {
+    // Daily village builder wage only when worked on a blueprint or haul task
+    const builderHadWork =
+      Boolean(state.builderNpc.workedToday) ||
+      state.blueprints.length > 0 ||
+      state.materialsOutdoor.semen +
+        state.materialsOutdoor.pasir +
+        state.materialsOutdoor.bata_merah +
+        state.materialsOutdoor.kabel >
+        0;
+    if (state.builderNpc.hired && builderHadWork) {
       if (state.money >= state.builderNpc.dailyWage) {
         state.money -= state.builderNpc.dailyWage;
         state.dailyExpense += state.builderNpc.dailyWage;
@@ -587,6 +650,7 @@ export function stepSimulation(state: GameState, realDeltaSec: number): void {
         );
       }
     }
+    state.builderNpc.workedToday = false;
 
     // Periodic 2005 narrative events every 4 days
     if (state.dayCount - state.lastNarrativeEventDay >= 4) {
@@ -599,19 +663,20 @@ export function stepSimulation(state: GameState, realDeltaSec: number): void {
       state.lastBillDay = state.dayCount;
       const kwh = Math.max(0, Math.round(state.whAccumulated / 1000));
       const tariffBase =
-        state.solar.mode === "plts" && state.solar.panelCount > 0
-          ? 0
-          : state.electrical.mcbCapacity >= 900
-          ? 22000
-          : 12000;
+        state.electrical.hasMeter && !state.plnDisconnected
+          ? state.electrical.mcbCapacity >= 900
+            ? 22000
+            : 12000
+          : 0;
       const usageCost = kwh * 550;
       const totalAmount = tariffBase + usageCost;
       state.whAccumulated = 0;
+      const billMonth = Math.max(1, Math.floor((state.dayCount - 1) / 30));
       if (totalAmount > 0) {
         const billId = `pln_bill_${state.dayCount}`;
         state.plnBills.unshift({
           id: billId,
-          periodLabel: `Bulan ke-${Math.ceil(state.dayCount / 30)}`,
+          periodLabel: `Bulan ke-${billMonth}`,
           issuedDay: state.dayCount,
           dueDay: state.dayCount + 7,
           kwhUsed: kwh,

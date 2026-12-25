@@ -3,85 +3,211 @@ import { GameState } from "../types";
 const SAVE_KEY = "kampung_2005_save_v1";
 const MUTE_KEY = "kampung_2005_muted";
 
+function finiteNonNeg(val: unknown, fallback: number): number {
+  return typeof val === "number" && Number.isFinite(val) && val >= 0 ? val : fallback;
+}
+
+function finitePositiveInt(val: unknown, fallback: number): number {
+  return typeof val === "number" && Number.isFinite(val) && val >= 1 ? Math.floor(val) : fallback;
+}
+
+function safeMaterialStock(raw: unknown, fallback: { semen: number; pasir: number; bata_merah: number; kabel: number }) {
+  const obj = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  return {
+    semen: finiteNonNeg(obj.semen, fallback.semen),
+    pasir: finiteNonNeg(obj.pasir, fallback.pasir),
+    bata_merah: finiteNonNeg(obj.bata_merah, fallback.bata_merah),
+    kabel: finiteNonNeg(obj.kabel, fallback.kabel),
+  };
+}
+
 export function migrateGameState(raw: Partial<GameState>): GameState {
-  const state = raw as GameState;
-  // Phase 2 defaults
-  if (!state.weather) state.weather = "cerah";
-  if (typeof state.weatherTimerMin !== "number") state.weatherTimerMin = 360;
-  if (!state.pantry) {
-    state.pantry = { kangkung: 0, cabai_rawit: 0, tomat: 0, singkong: 0 };
+  const state = (raw && typeof raw === "object" ? raw : {}) as GameState;
+
+  // Validate core numeric & dimension fields
+  state.version = 3;
+  state.mapWidth = finitePositiveInt(state.mapWidth, 42);
+  state.mapHeight = finitePositiveInt(state.mapHeight, 26);
+  state.money = finiteNonNeg(state.money, 850000);
+  state.dayCount = finitePositiveInt(state.dayCount, 1);
+  state.minuteOfDay =
+    typeof state.minuteOfDay === "number" && Number.isFinite(state.minuteOfDay)
+      ? Math.max(0, Math.min(1439.99, state.minuteOfDay))
+      : 7 * 60 + 15;
+  state.dailyIncome = finiteNonNeg(state.dailyIncome, 0);
+  state.dailyExpense = finiteNonNeg(state.dailyExpense, 0);
+  state.lastBillDay = finitePositiveInt(state.lastBillDay, 1);
+  state.tickCount = finiteNonNeg(state.tickCount, 0);
+  if (state.speed !== 0 && state.speed !== 1 && state.speed !== 2 && state.speed !== 3) {
+    state.speed = 1;
   }
+
+  // Validate tiles array dimensions if present
+  if (Array.isArray(state.tiles)) {
+    state.tiles = state.tiles.slice(0, state.mapHeight);
+    for (let y = 0; y < state.mapHeight; y++) {
+      if (!Array.isArray(state.tiles[y])) {
+        state.tiles[y] = [];
+      }
+      for (let x = 0; x < state.mapWidth; x++) {
+        if (!state.tiles[y][x] || typeof state.tiles[y][x] !== "object") {
+          state.tiles[y][x] = {
+            x,
+            y,
+            zone: "player_plot",
+            floor: "grass",
+            wall: "none",
+            hasRoof: false,
+            hasWire: false,
+            hasCleanPipe: false,
+            hasWastePipe: false,
+            item: null,
+            crop: null,
+            powered: false,
+            hasWater: false,
+            waterPressure: "none",
+            hasDrainage: false,
+            drainToDitch: false,
+            switchOn: true,
+            irrigated: false,
+          };
+        }
+      }
+      state.tiles[y].length = state.mapWidth;
+    }
+  }
+
+  // Phase 2 defaults (deep-merged)
+  if (state.weather !== "cerah" && state.weather !== "mendung" && state.weather !== "hujan") {
+    state.weather = "cerah";
+  }
+  state.weatherTimerMin = finiteNonNeg(state.weatherTimerMin, 360);
+  const rawPantry = (state.pantry && typeof state.pantry === "object" ? state.pantry : {}) as Record<string, unknown>;
+  state.pantry = {
+    kangkung: finiteNonNeg(rawPantry.kangkung, 0),
+    cabai_rawit: finiteNonNeg(rawPantry.cabai_rawit, 0),
+    tomat: finiteNonNeg(rawPantry.tomat, 0),
+    singkong: finiteNonNeg(rawPantry.singkong, 0),
+  };
   if (!Array.isArray(state.buyerOrders)) state.buyerOrders = [];
   if (!Array.isArray(state.plnBills)) state.plnBills = [];
-  if (typeof state.whAccumulated !== "number") state.whAccumulated = 0;
+  state.whAccumulated = finiteNonNeg(state.whAccumulated, 0);
   if (typeof state.plnDisconnected !== "boolean") state.plnDisconnected = false;
-  if (typeof state.lastNarrativeEventDay !== "number") state.lastNarrativeEventDay = state.dayCount || 1;
-  if (typeof state.cropsHarvestedTotal !== "number") state.cropsHarvestedTotal = 0;
-  if (state.plumbing && typeof state.plumbing.torenLevel !== "number") {
-    state.plumbing.torenLevel = state.plumbing.hasToren ? 65 : 0;
+  state.lastNarrativeEventDay = finitePositiveInt(state.lastNarrativeEventDay, state.dayCount);
+  state.cropsHarvestedTotal = finiteNonNeg(state.cropsHarvestedTotal, 0);
+  if (state.plumbing && typeof state.plumbing === "object") {
+    state.plumbing.torenLevel =
+      typeof state.plumbing.torenLevel === "number" && Number.isFinite(state.plumbing.torenLevel)
+        ? Math.max(0, Math.min(100, state.plumbing.torenLevel))
+        : state.plumbing.hasToren
+        ? 65
+        : 0;
   }
   if (state.dot && state.dot.targetCropPos === undefined) {
     state.dot.targetCropPos = null;
   }
 
-  // Phase 3 safe defaults for Phase 1 & Phase 2 saves
-  if (!state.materialsWarehouse) {
-    state.materialsWarehouse = { semen: 6, pasir: 6, bata_merah: 8, kabel: 6 };
-  }
-  if (!state.materialsOutdoor) {
-    state.materialsOutdoor = { semen: 0, pasir: 0, bata_merah: 0, kabel: 0 };
-  }
-  if (typeof state.semenMembatu !== "number") state.semenMembatu = 0;
-  if (!state.deliveryTruck) {
-    state.deliveryTruck = {
-      active: false,
-      phase: "arriving",
-      x: -4,
-      y: 21.4,
-      cargo: { semen: 0, pasir: 0, bata_merah: 0, kabel: 0 },
-      unloadTimer: 0,
-    };
-  }
+  // Phase 3 safe deep-merged defaults
+  state.materialsWarehouse = safeMaterialStock(state.materialsWarehouse, {
+    semen: 4,
+    pasir: 4,
+    bata_merah: 6,
+    kabel: 4,
+  });
+  state.materialsOutdoor = safeMaterialStock(state.materialsOutdoor, {
+    semen: 0,
+    pasir: 0,
+    bata_merah: 0,
+    kabel: 0,
+  });
+  state.semenMembatu = finiteNonNeg(state.semenMembatu, 0);
+
+  const rawTruck = (state.deliveryTruck && typeof state.deliveryTruck === "object"
+    ? state.deliveryTruck
+    : {}) as Record<string, unknown>;
+  state.deliveryTruck = {
+    active: Boolean(rawTruck.active),
+    phase:
+      rawTruck.phase === "arriving" || rawTruck.phase === "unloading" || rawTruck.phase === "leaving"
+        ? rawTruck.phase
+        : "arriving",
+    x: typeof rawTruck.x === "number" && Number.isFinite(rawTruck.x) ? rawTruck.x : -4,
+    y: typeof rawTruck.y === "number" && Number.isFinite(rawTruck.y) ? rawTruck.y : 21.4,
+    cargo: safeMaterialStock(rawTruck.cargo, { semen: 0, pasir: 0, bata_merah: 0, kabel: 0 }),
+    unloadTimer: finiteNonNeg(rawTruck.unloadTimer, 0),
+  };
+
   if (!Array.isArray(state.blueprints)) state.blueprints = [];
-  if (!state.builderNpc) {
-    state.builderNpc = {
-      hired: false,
-      dailyWage: 45000,
-      active: false,
-      x: 10,
-      y: 20,
-      path: [],
-      activityLabel: "Siap disewa",
-      targetBlueprintId: null,
-    };
-  }
-  if (!state.solar) {
-    state.solar = {
-      mode: "hybrid",
-      panelCount: 0,
-      batteryCount: 0,
-      hasInverter: false,
-      batteryWh: 0,
-      batteryCapWh: 0,
-      batteryPct: 0,
-      solarOutputW: 0,
-      houseLoadW: 0,
-      acSpikeW: 0,
-      acSpikeTimer: 0,
-      netFlowW: 0,
-      circuits: { rumah: true, pendingin: true, pompa: true },
-      lowBatteryCutoffPct: 20,
-      autoShedActive: false,
-      switchBoxOpen: false,
-    };
-  }
+
+  const rawNpc = (state.builderNpc && typeof state.builderNpc === "object"
+    ? state.builderNpc
+    : {}) as Record<string, unknown>;
+  state.builderNpc = {
+    hired: Boolean(rawNpc.hired),
+    dailyWage: finiteNonNeg(rawNpc.dailyWage, 20000),
+    active: Boolean(rawNpc.active),
+    x: typeof rawNpc.x === "number" && Number.isFinite(rawNpc.x) ? rawNpc.x : 10,
+    y: typeof rawNpc.y === "number" && Number.isFinite(rawNpc.y) ? rawNpc.y : 20,
+    path: Array.isArray(rawNpc.path) ? (rawNpc.path as Array<{ x: number; y: number }>) : [],
+    activityLabel: typeof rawNpc.activityLabel === "string" ? rawNpc.activityLabel : "Siap disewa",
+    targetBlueprintId: typeof rawNpc.targetBlueprintId === "string" ? rawNpc.targetBlueprintId : null,
+    workedToday: Boolean(rawNpc.workedToday),
+  };
+
+  const rawSolar = (state.solar && typeof state.solar === "object"
+    ? state.solar
+    : {}) as Record<string, unknown>;
+  const rawCircuits = (rawSolar.circuits && typeof rawSolar.circuits === "object"
+    ? rawSolar.circuits
+    : {}) as Record<string, unknown>;
+  state.solar = {
+    mode:
+      rawSolar.mode === "pln" || rawSolar.mode === "plts" || rawSolar.mode === "hybrid"
+        ? rawSolar.mode
+        : "hybrid",
+    panelCount: finiteNonNeg(rawSolar.panelCount, 0),
+    batteryCount: finiteNonNeg(rawSolar.batteryCount, 0),
+    hasInverter: Boolean(rawSolar.hasInverter),
+    batteryWh: finiteNonNeg(rawSolar.batteryWh, 0),
+    batteryCapWh: finiteNonNeg(rawSolar.batteryCapWh, 0),
+    batteryPct: Math.min(100, finiteNonNeg(rawSolar.batteryPct, 0)),
+    solarOutputW: finiteNonNeg(rawSolar.solarOutputW, 0),
+    houseLoadW: finiteNonNeg(rawSolar.houseLoadW, 0),
+    acSpikeW: finiteNonNeg(rawSolar.acSpikeW, 0),
+    acSpikeTimer: finiteNonNeg(rawSolar.acSpikeTimer, 0),
+    netFlowW:
+      typeof rawSolar.netFlowW === "number" && Number.isFinite(rawSolar.netFlowW)
+        ? rawSolar.netFlowW
+        : 0,
+    circuits: {
+      rumah: typeof rawCircuits.rumah === "boolean" ? rawCircuits.rumah : true,
+      pendingin: typeof rawCircuits.pendingin === "boolean" ? rawCircuits.pendingin : true,
+      pompa: typeof rawCircuits.pompa === "boolean" ? rawCircuits.pompa : true,
+    },
+    lowBatteryCutoffPct: Math.max(10, Math.min(50, finiteNonNeg(rawSolar.lowBatteryCutoffPct, 20))),
+    autoShedActive: Boolean(rawSolar.autoShedActive),
+    pltsBlackout: Boolean(rawSolar.pltsBlackout),
+    manualCircuitOverride: Boolean(rawSolar.manualCircuitOverride),
+    switchBoxOpen: false,
+  };
+
   if (!Array.isArray(state.rooms)) state.rooms = [];
-  if (typeof state.outdoorTempC !== "number") state.outdoorTempC = 29;
+  state.outdoorTempC =
+    typeof state.outdoorTempC === "number" && Number.isFinite(state.outdoorTempC)
+      ? state.outdoorTempC
+      : 29;
   if (!Array.isArray(state.doorPuffs)) state.doorPuffs = [];
-  if (!state.pantryFreshness) {
-    state.pantryFreshness = { kangkung: 95, cabai_rawit: 95, tomat: 95, singkong: 98 };
-  }
+  const rawFresh = (state.pantryFreshness && typeof state.pantryFreshness === "object"
+    ? state.pantryFreshness
+    : {}) as Record<string, unknown>;
+  state.pantryFreshness = {
+    kangkung: Math.min(100, finiteNonNeg(rawFresh.kangkung, 95)),
+    cabai_rawit: Math.min(100, finiteNonNeg(rawFresh.cabai_rawit, 95)),
+    tomat: Math.min(100, finiteNonNeg(rawFresh.tomat, 95)),
+    singkong: Math.min(100, finiteNonNeg(rawFresh.singkong, 98)),
+  };
   if (typeof state.materialShopOpen !== "boolean") state.materialShopOpen = false;
+  if (state.selectedTilePos === undefined) state.selectedTilePos = null;
   if (state.dot && state.dot.targetBlueprintId === undefined) {
     state.dot.targetBlueprintId = null;
   }

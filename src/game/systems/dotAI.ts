@@ -1,7 +1,7 @@
 import { soundEngine } from "../audio/soundEngine";
 import { CROP_INFO } from "../data/catalog";
 import { CropType, GameState, ItemId, Tile } from "../types";
-import { completeBlueprint, totalOutdoorStock } from "./logistics";
+import { completeBlueprint, hasRoofedWarehouse, totalOutdoorStock } from "./logistics";
 import { findPath } from "./pathfinding";
 import { triggerDoorThermalSpill } from "./solarAndThermal";
 
@@ -210,7 +210,8 @@ export function stepDotAI(state: GameState, deltaMinutes: number): void {
       return;
     }
     dot.activityLabel = `Membangun ${bp.label}`;
-    bp.progress += deltaMinutes * 2.8;
+    const progressPerMin = 100 / (bp.durationSec * 4);
+    bp.progress += deltaMinutes * progressPerMin;
     if (state.tickCount % 30 === 0) soundEngine.playHammer();
     if (bp.progress >= 100) {
       completeBlueprint(state, bp);
@@ -272,14 +273,19 @@ export function stepDotAI(state: GameState, deltaMinutes: number): void {
 
     if (dot.activityTimer <= 0) {
       if (dot.activity === "hauling_material") {
-        state.materialsWarehouse.semen += state.materialsOutdoor.semen;
-        state.materialsWarehouse.pasir += state.materialsOutdoor.pasir;
-        state.materialsWarehouse.bata_merah += state.materialsOutdoor.bata_merah;
-        state.materialsWarehouse.kabel += state.materialsOutdoor.kabel;
-        state.materialsOutdoor = { semen: 0, pasir: 0, bata_merah: 0, kabel: 0 };
-        dot.thought = "Material dari mobil pikap sudah masuk gudang.";
-        dot.thoughtType = "ok";
-        soundEngine.playPlace();
+        if (hasRoofedWarehouse(state)) {
+          state.materialsWarehouse.semen += state.materialsOutdoor.semen;
+          state.materialsWarehouse.pasir += state.materialsOutdoor.pasir;
+          state.materialsWarehouse.bata_merah += state.materialsOutdoor.bata_merah;
+          state.materialsWarehouse.kabel += state.materialsOutdoor.kabel;
+          state.materialsOutdoor = { semen: 0, pasir: 0, bata_merah: 0, kabel: 0 };
+          dot.thought = "Material dari mobil pikap sudah masuk gudang.";
+          dot.thoughtType = "ok";
+          soundEngine.playPlace();
+        } else {
+          dot.thought = "Bangun Gudang Material agar semen terlindung dari hujan!";
+          dot.thoughtType = "warn";
+        }
       } else if (dot.activity === "watering_crop" && dot.targetCropPos) {
         const ct = state.tiles[dot.targetCropPos.y]?.[dot.targetCropPos.x];
         if (ct && ct.crop) {
@@ -408,8 +414,8 @@ export function stepDotAI(state: GameState, deltaMinutes: number): void {
     }
   }
 
-  // Autonomous material hauling from front gate to warehouse
-  if (totalOutdoorStock(state.materialsOutdoor) > 0) {
+  // Autonomous material hauling from front gate to warehouse (requires roofed warehouse)
+  if (totalOutdoorStock(state.materialsOutdoor) > 0 && hasRoofedWarehouse(state)) {
     const p = findPath(state, dot.x, dot.y, 16, 18);
     if (p.length > 0 || Math.hypot(dot.x - 16, dot.y - 18) < 1.5) {
       dot.path = p;

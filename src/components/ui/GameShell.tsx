@@ -126,6 +126,58 @@ export function GameShell() {
     syncUi();
   };
 
+  const handleStartManual = useCallback(() => {
+    const state = stateRef.current;
+    if (!state) return;
+    state.shiftPrompt.mode = "minigame";
+    syncUi();
+  }, [syncUi]);
+
+  const handleAutoShift = useCallback(() => {
+    const state = stateRef.current;
+    if (!state) return;
+    const wage = state.shiftPrompt.baseWage;
+    state.money += wage;
+    state.dailyIncome += wage;
+    state.minuteOfDay = 16 * 60;
+    state.shiftPrompt.open = false;
+    addInboxMessage(
+      state,
+      "Kantor Pos Paket 2005",
+      "Slip Gaji Shift Otomatis",
+      `Shift selesai secara otomatis. Gaji standar ${formatRp(wage)} masuk ke saldo.`,
+      "work"
+    );
+    evaluateTasks(state);
+    saveToLocalStorage(state);
+    showToast(`Gaji shift cair: ${formatRp(wage)}`);
+    syncUi();
+  }, [showToast, syncUi]);
+
+  const handleFinishManual = useCallback(
+    (completed: number, failed: number, bonus: number) => {
+      const state = stateRef.current;
+      if (!state) return;
+      const total = state.shiftPrompt.baseWage + bonus;
+      state.money += total;
+      state.dailyIncome += total;
+      state.minuteOfDay = 16 * 60;
+      state.shiftPrompt.open = false;
+      addInboxMessage(
+        state,
+        "Kantor Pos Paket 2005",
+        "Slip Gaji Shift Manual",
+        `Terkirim: ${completed} paket akurat (${failed} salah). Gaji pokok ${formatRp(state.shiftPrompt.baseWage)} + Bonus ${formatRp(bonus)} = ${formatRp(total)}.`,
+        "work"
+      );
+      evaluateTasks(state);
+      saveToLocalStorage(state);
+      showToast(`Shift selesai! Total: ${formatRp(total)}`);
+      syncUi();
+    },
+    [showToast, syncUi]
+  );
+
   const state = stateRef.current!;
 
   return (
@@ -289,46 +341,9 @@ export function GameShell() {
 
       <PostalMinigame
         prompt={state.shiftPrompt}
-        onStartManual={() => {
-          state.shiftPrompt.mode = "minigame";
-          syncUi();
-        }}
-        onAutoShift={() => {
-          const wage = state.shiftPrompt.baseWage;
-          state.money += wage;
-          state.dailyIncome += wage;
-          state.minuteOfDay = 16 * 60;
-          state.shiftPrompt.open = false;
-          addInboxMessage(
-            state,
-            "Kantor Pos Paket 2005",
-            "Slip Gaji Shift Otomatis",
-            `Shift selesai secara otomatis. Gaji standar ${formatRp(wage)} masuk ke saldo.`,
-            "work"
-          );
-          evaluateTasks(state);
-          saveToLocalStorage(state);
-          showToast(`Gaji shift cair: ${formatRp(wage)}`);
-          syncUi();
-        }}
-        onFinishManual={(completed, failed, bonus) => {
-          const total = state.shiftPrompt.baseWage + bonus;
-          state.money += total;
-          state.dailyIncome += total;
-          state.minuteOfDay = 16 * 60;
-          state.shiftPrompt.open = false;
-          addInboxMessage(
-            state,
-            "Kantor Pos Paket 2005",
-            "Slip Gaji Shift Manual",
-            `Terkirim: ${completed} paket akurat (${failed} salah). Gaji pokok ${formatRp(state.shiftPrompt.baseWage)} + Bonus ${formatRp(bonus)} = ${formatRp(total)}.`,
-            "work"
-          );
-          evaluateTasks(state);
-          saveToLocalStorage(state);
-          showToast(`Shift selesai! Total: ${formatRp(total)}`);
-          syncUi();
-        }}
+        onStartManual={handleStartManual}
+        onAutoShift={handleAutoShift}
+        onFinishManual={handleFinishManual}
       />
 
       <MaterialShopModal
@@ -369,11 +384,16 @@ export function GameShell() {
         onSetMode={(mode) => {
           soundEngine.playClick();
           state.solar.mode = mode;
+          recomputeUtilities(state, true);
           syncUi();
         }}
         onToggleCircuit={(zone) => {
           soundEngine.playClick();
           state.solar.circuits[zone] = !state.solar.circuits[zone];
+          if (state.solar.autoShedActive) {
+            state.solar.autoShedActive = false;
+            state.solar.manualCircuitOverride = true;
+          }
           recomputeUtilities(state, true);
           syncUi();
         }}

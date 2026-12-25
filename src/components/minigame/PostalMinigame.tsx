@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Box, CheckCircle2, Clock, PackageCheck, Scissors, Stamp, Zap } from "lucide-react";
 import { soundEngine } from "@/game/audio/soundEngine";
 import { DEST_CODES, generateParcelOrder } from "@/game/data/parcels";
@@ -36,15 +36,34 @@ export function PostalMinigame({
   const [selectedDest, setSelectedDest] = useState<string | null>(null);
   const [stamped, setStamped] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(65);
+  const [orderTimeLeft, setOrderTimeLeft] = useState(30);
   const [completed, setCompleted] = useState(0);
   const [failed, setFailed] = useState(0);
   const [bonusEarned, setBonusEarned] = useState(0);
   const [feedback, setFeedback] = useState<string | null>(null);
 
+  const onFinishRef = useRef(onFinishManual);
+  const statsRef = useRef({ completed: 0, failed: 0, bonusEarned: 0 });
+  const orderIdxRef = useRef(1);
+
+  useEffect(() => {
+    onFinishRef.current = onFinishManual;
+  }, [onFinishManual]);
+
+  useEffect(() => {
+    statsRef.current = { completed, failed, bonusEarned };
+  }, [completed, failed, bonusEarned]);
+
+  useEffect(() => {
+    orderIdxRef.current = orderIndex;
+  }, [orderIndex]);
+
   useEffect(() => {
     if (prompt.open && prompt.mode === "minigame") {
+      const first = generateParcelOrder(1);
       setOrderIndex(1);
-      setOrder(generateParcelOrder(1));
+      setOrder(first);
+      setOrderTimeLeft(first.timeLimitSec);
       setSelectedBox(null);
       setSelectedPadding(null);
       setTaped(false);
@@ -60,15 +79,36 @@ export function PostalMinigame({
 
   useEffect(() => {
     if (!prompt.open || prompt.mode !== "minigame") return;
-    if (secondsLeft <= 0) {
-      onFinishManual(completed, failed, bonusEarned);
-      return;
-    }
     const timer = window.setInterval(() => {
-      setSecondsLeft((s) => s - 1);
+      setSecondsLeft((s) => {
+        if (s <= 1) {
+          window.clearInterval(timer);
+          const { completed: c, failed: f, bonusEarned: b } = statsRef.current;
+          onFinishRef.current(c, f, b);
+          return 0;
+        }
+        return s - 1;
+      });
+      setOrderTimeLeft((ot) => {
+        if (ot <= 1) {
+          const nextIdx = orderIdxRef.current + 1;
+          const nextOrder = generateParcelOrder(nextIdx);
+          setFailed((f) => f + 1);
+          setFeedback("Waktu paket habis! Paket berikutnya dimulai.");
+          setOrderIndex(nextIdx);
+          setOrder(nextOrder);
+          setSelectedBox(null);
+          setSelectedPadding(null);
+          setTaped(false);
+          setSelectedDest(null);
+          setStamped(false);
+          return nextOrder.timeLimitSec;
+        }
+        return ot - 1;
+      });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [prompt.open, prompt.mode, secondsLeft, completed, failed, bonusEarned, onFinishManual]);
+  }, [prompt.open, prompt.mode]);
 
   if (!prompt.open) return null;
 
@@ -138,9 +178,15 @@ export function PostalMinigame({
     const nextIdx = orderIndex + 1;
     if (boxOk && padOk && destOk) {
       soundEngine.playStampThud();
+      const speedBonus = orderTimeLeft >= Math.ceil(order.timeLimitSec * 0.5) ? 4000 : 0;
+      const totalBonus = order.wageBonus + speedBonus;
       setCompleted((c) => c + 1);
-      setBonusEarned((b) => b + order.wageBonus);
-      setFeedback(`AKURAT! Resi ${order.resiCode} terkirim (+${formatRp(order.wageBonus)})`);
+      setBonusEarned((b) => b + totalBonus);
+      setFeedback(
+        `AKURAT! Resi ${order.resiCode} terkirim (+${formatRp(totalBonus)}${
+          speedBonus > 0 ? " incl. bonus cepat" : ""
+        })`
+      );
     } else {
       setFailed((f) => f + 1);
       const reasons: string[] = [];
@@ -150,8 +196,10 @@ export function PostalMinigame({
       setFeedback(`Kurang tepat: ${reasons.join(", ")}.`);
     }
 
+    const nextOrder = generateParcelOrder(nextIdx);
     setOrderIndex(nextIdx);
-    setOrder(generateParcelOrder(nextIdx));
+    setOrder(nextOrder);
+    setOrderTimeLeft(nextOrder.timeLimitSec);
     setSelectedBox(null);
     setSelectedPadding(null);
     setTaped(false);
@@ -173,6 +221,16 @@ export function PostalMinigame({
             <span className="text-hud-ok">Terkirim: {completed}</span>
             <span className="text-hud-danger">Salah: {failed}</span>
             <span className="text-hud-accent">Bonus: {formatRp(bonusEarned)}</span>
+            <span
+              className={`px-2 py-0.5 rounded border flex items-center gap-1 ${
+                orderTimeLeft <= 6
+                  ? "border-hud-danger text-hud-danger font-bold"
+                  : "border-amber-600/60 text-amber-300"
+              }`}
+              title="Batas waktu paket ini"
+            >
+              Paket: {orderTimeLeft}s
+            </span>
             <span
               className={`px-2 py-0.5 rounded border flex items-center gap-1 ${
                 secondsLeft <= 15

@@ -90,6 +90,7 @@ export interface BuilderNpcState {
   path: Array<{ x: number; y: number }>;
   activityLabel: string;
   targetBlueprintId: string | null;
+  workedToday?: boolean;
 }
 
 export type PowerSourceMode = "pln" | "plts" | "hybrid";
@@ -111,6 +112,8 @@ export interface SolarGridState {
   circuits: Record<CircuitZoneId, boolean>;
   lowBatteryCutoffPct: number;
   autoShedActive: boolean;
+  pltsBlackout?: boolean;
+  manualCircuitOverride?: boolean;
   switchBoxOpen: boolean;
 }
 
@@ -462,4 +465,5 @@ export interface GameState {
   doorPuffs: DoorPuff[];
   pantryFreshness: PantryFreshness;
   materialShopOpen: boolean;
+  selectedTilePos?: { x: number; y: number } | null;
 }

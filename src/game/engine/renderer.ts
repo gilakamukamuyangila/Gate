@@ -548,14 +548,31 @@ export function renderGameCanvas(
           for (const [dx, dy] of dirs) {
             const nx = x + dx;
             const ny = y + dy;
-            if (
-              nx >= 0 && ny >= 0 && nx < state.mapWidth && ny < state.mapHeight &&
-              state.tiles[ny][nx].hasWire
-            ) {
-              ctx.beginPath();
-              ctx.moveTo(cx, cy);
-              ctx.lineTo(cx + dx * (s / 2), cy + dy * (s / 2));
-              ctx.stroke();
+            if (nx >= 0 && ny >= 0 && nx < state.mapWidth && ny < state.mapHeight) {
+              const nt = state.tiles[ny][nx];
+              if (
+                nt.hasWire ||
+                nt.item === "pln_meter" ||
+                nt.item === "mcb_450" ||
+                nt.item === "mcb_900" ||
+                nt.item === "mcb_1300" ||
+                nt.item === "wall_switch" ||
+                nt.item === "light_bulb" ||
+                nt.item === "power_outlet" ||
+                nt.item === "water_pump" ||
+                nt.item === "crt_tv" ||
+                nt.item === "radio_portable" ||
+                nt.item === "mini_fridge" ||
+                nt.item === "ac_unit" ||
+                nt.item === "panel_surya" ||
+                nt.item === "bank_aki" ||
+                nt.item === "inverter_box"
+              ) {
+                ctx.beginPath();
+                ctx.moveTo(cx, cy);
+                ctx.lineTo(cx + dx * (s / 2), cy + dy * (s / 2));
+                ctx.stroke();
+              }
             }
           }
         }
@@ -591,6 +608,7 @@ export function renderGameCanvas(
               (state.tiles[ny][nx].hasCleanPipe ||
                 state.tiles[ny][nx].item === "water_well" ||
                 state.tiles[ny][nx].item === "water_pump" ||
+                state.tiles[ny][nx].item === "toren_air" ||
                 state.tiles[ny][nx].item === "garden_tap" ||
                 state.tiles[ny][nx].item === "bak_mandi" ||
                 state.tiles[ny][nx].item === "toilet_jongkok")
