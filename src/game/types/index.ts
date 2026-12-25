@@ -17,7 +17,8 @@ export type FloorType =
   | "foundation"
   | "semen_plester"
   | "keramik_polos"
-  | "neighbor_floor";
+  | "neighbor_floor"
+  | "tilled_soil";
 
 export type WallType =
   | "none"
@@ -34,9 +35,48 @@ export type BuildCategory =
   | "electrical"
   | "plumbing"
   | "furniture"
+  | "gardening"
   | "deeds";
 
 export type OverlayMode = "normal" | "electrical" | "plumbing";
+
+export type WeatherType = "cerah" | "mendung" | "hujan";
+
+export type CropType = "kangkung" | "cabai_rawit" | "tomat" | "singkong";
+
+export type CropStage = "benih" | "tumbuh" | "siap_panen";
+
+export interface CropState {
+  type: CropType;
+  progress: number; // 0..100
+  moisture: number; // 0..100
+  stage: CropStage;
+}
+
+export type PantryInventory = Record<CropType, number>;
+
+export interface BuyerOrder {
+  id: string;
+  buyerName: string;
+  crop: CropType;
+  quantity: number;
+  pricePerUnit: number;
+  totalPayout: number;
+  completed: boolean;
+}
+
+export interface PlnBill {
+  id: string;
+  periodLabel: string;
+  issuedDay: number;
+  dueDay: number;
+  kwhUsed: number;
+  tariffBase: number;
+  usageCost: number;
+  totalAmount: number;
+  paid: boolean;
+  overdueNotified: boolean;
+}
 
 export type ItemId =
   // Electrical
@@ -48,13 +88,14 @@ export type ItemId =
   | "wall_switch"
   | "light_bulb"
   | "power_outlet"
-  // Plumbing
+  // Plumbing & Irrigation
   | "water_well"
   | "water_pump"
   | "toren_air"
   | "pipe_clean"
   | "pipe_waste"
   | "septic_tank"
+  | "garden_tap"
   // Furniture & Appliances
   | "bed_single"
   | "bak_mandi"
@@ -93,6 +134,12 @@ export type ToolId =
   | "plumb_pipe_clean"
   | "plumb_pipe_waste"
   | "plumb_septic"
+  | "garden_soil"
+  | "garden_tap"
+  | "crop_kangkung"
+  | "crop_cabai"
+  | "crop_tomat"
+  | "crop_singkong"
   | "furn_bed"
   | "furn_bak_mandi"
   | "furn_toilet"
@@ -131,6 +178,7 @@ export interface Tile {
   hasCleanPipe: boolean;
   hasWastePipe: boolean;
   item: ItemId | null;
+  crop?: CropState | null;
   // Computed utility states
   powered: boolean;
   hasWater: boolean;
@@ -138,6 +186,7 @@ export interface Tile {
   hasDrainage: boolean;
   drainToDitch: boolean;
   switchOn: boolean;
+  irrigated?: boolean;
   neighborRoofColor?: string;
 }
 
@@ -159,6 +208,8 @@ export type DotActivity =
   | "toilet"
   | "watching_tv"
   | "listening_radio"
+  | "watering_crop"
+  | "harvesting_crop"
   | "commuting_to_work"
   | "working"
   | "commuting_home";
@@ -173,6 +224,7 @@ export interface DotState {
   activityLabel: string;
   activityTimer: number; // game minutes remaining
   targetItem: ItemId | null;
+  targetCropPos?: { x: number; y: number } | null;
   needs: DotNeeds;
   thought: string;
   thoughtType: "ok" | "warn" | "danger";
@@ -193,6 +245,7 @@ export interface ElectricalStats {
   loadWatt: number;
   poweredDevices: number;
   totalDevices: number;
+  disconnectedByPln?: boolean;
 }
 
 export interface PlumbingStats {
@@ -205,6 +258,7 @@ export interface PlumbingStats {
   connectedFixtures: number;
   drainedFixtures: number;
   dischargesToDitch: boolean;
+  torenLevel: number; // 0..100
 }
 
 export interface GameTask {
@@ -215,7 +269,7 @@ export interface GameTask {
   completed: boolean;
   claimed: boolean;
   order: number;
-  category: "renovasi" | "utilitas" | "kerja" | "properti";
+  category: "renovasi" | "utilitas" | "kerja" | "properti" | "kebun";
   progressText?: string;
 }
 
@@ -225,18 +279,23 @@ export interface InboxMessage {
   sender: string;
   subject: string;
   body: string;
-  type: "note" | "bill" | "task" | "work" | "system";
+  type: "note" | "bill" | "task" | "work" | "system" | "event";
   read: boolean;
+  billId?: string;
+  offerCost?: number;
+  offerTool?: ToolId;
+  offerAccepted?: boolean;
 }
 
 export type BoxSize = "Kecil" | "Sedang" | "Besar";
-export type PaddingType = "Tidak Perlu" | "Koran Bekas" | "Kardus Lipat";
+export type PaddingType = "Tidak Perlu" | "Koran Bekas" | "Kardus Lipat" | "Ganda (Koran + Kardus)";
 
 export interface ParcelOrder {
   id: string;
   resiCode: string;
   itemName: string;
   fragile: boolean;
+  isExpress: boolean;
   weightKg: number;
   destCode: string;
   destCity: string;
@@ -244,6 +303,7 @@ export interface ParcelOrder {
   requiredPadding: PaddingType;
   stampCost: number;
   wageBonus: number;
+  timeLimitSec: number;
 }
 
 export interface ShiftPromptState {
@@ -281,4 +341,14 @@ export interface GameState {
   pendingBill: number;
   saveStatus: string;
   tickCount: number;
+  // Phase 2 properties (all optional-safe via save migration)
+  weather: WeatherType;
+  weatherTimerMin: number;
+  pantry: PantryInventory;
+  buyerOrders: BuyerOrder[];
+  plnBills: PlnBill[];
+  whAccumulated: number;
+  plnDisconnected: boolean;
+  lastNarrativeEventDay: number;
+  cropsHarvestedTotal: number;
 }

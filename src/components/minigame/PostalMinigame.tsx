@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Box, CheckCircle2, Clock, PackageCheck, Scissors, Stamp } from "lucide-react";
+import { Box, CheckCircle2, Clock, PackageCheck, Scissors, Stamp, Zap } from "lucide-react";
+import { soundEngine } from "@/game/audio/soundEngine";
 import { DEST_CODES, generateParcelOrder } from "@/game/data/parcels";
 import { formatRp } from "@/game/data/catalog";
 import { BoxSize, PaddingType, ParcelOrder, ShiftPromptState } from "@/game/types";
@@ -14,7 +15,12 @@ interface PostalMinigameProps {
 }
 
 const BOX_SIZES: BoxSize[] = ["Kecil", "Sedang", "Besar"];
-const PADDING_TYPES: PaddingType[] = ["Tidak Perlu", "Koran Bekas", "Kardus Lipat"];
+const PADDING_TYPES: PaddingType[] = [
+  "Tidak Perlu",
+  "Koran Bekas",
+  "Kardus Lipat",
+  "Ganda (Koran + Kardus)",
+];
 
 export function PostalMinigame({
   prompt,
@@ -66,7 +72,6 @@ export function PostalMinigame({
 
   if (!prompt.open) return null;
 
-  // Step 1: Choice modal
   if (prompt.mode === "choice") {
     return (
       <div className="fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4">
@@ -88,19 +93,27 @@ export function PostalMinigame({
             <span className="font-mono font-bold text-hud-ok">
               {formatRp(prompt.baseWage)}
             </span>
-            . Kerjakan pengepakan paket secara manual untuk mendapatkan bonus gaji
-            tambahan dari setiap resi yang akurat!
+            . Kerjakan pengepakan paket (termasuk <strong>Paket Kilat</strong>)
+            secara manual untuk bonus gaji besar!
           </p>
 
           <div className="grid grid-cols-1 gap-2.5">
             <button
-              onClick={onStartManual}
+              onClick={() => {
+                soundEngine.unlock();
+                soundEngine.playClick();
+                onStartManual();
+              }}
               className="w-full py-2.5 px-3 bg-hud-accent text-black font-bold text-xs rounded hover:brightness-110 transition"
             >
               Kerjakan Shift (Manual - Bonus Gaji)
             </button>
             <button
-              onClick={onAutoShift}
+              onClick={() => {
+                soundEngine.unlock();
+                soundEngine.playClick();
+                onAutoShift();
+              }}
               className="w-full py-2.5 px-3 bg-hud-bg border border-hud-border text-hud-text font-semibold text-xs rounded hover:bg-hud-panelAlt transition"
             >
               Simulasi Otomatis (Gaji Standar)
@@ -124,6 +137,7 @@ export function PostalMinigame({
 
     const nextIdx = orderIndex + 1;
     if (boxOk && padOk && destOk) {
+      soundEngine.playStampThud();
       setCompleted((c) => c + 1);
       setBonusEarned((b) => b + order.wageBonus);
       setFeedback(`AKURAT! Resi ${order.resiCode} terkirim (+${formatRp(order.wageBonus)})`);
@@ -148,7 +162,6 @@ export function PostalMinigame({
   return (
     <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4">
       <div className="w-full max-w-3xl bg-hud-panel border border-hud-border rounded shadow-2xl overflow-hidden">
-        {/* Header */}
         <div className="px-4 py-3 bg-hud-bg border-b border-hud-border flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Box className="w-4 h-4 text-hud-accent" />
@@ -174,13 +187,27 @@ export function PostalMinigame({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4 p-4">
-          {/* Left: 2005 Paper Order Ticket */}
-          <div className="md:col-span-5 bg-[#f4eedc] text-[#1f2937] p-4 rounded border-2 border-[#b8ab8c] font-mono text-xs space-y-2.5 shadow-inner">
+          <div
+            className={`md:col-span-5 p-4 rounded border-2 font-mono text-xs space-y-2.5 shadow-inner ${
+              order.isExpress
+                ? "bg-[#fff3d6] text-[#1f2937] border-[#d97706]"
+                : "bg-[#f4eedc] text-[#1f2937] border-[#b8ab8c]"
+            }`}
+          >
             <div className="border-b-2 border-dashed border-[#9b8e70] pb-2 flex justify-between items-center">
-              <span className="font-bold text-sm">RESI KARBON POS</span>
-              <span className="text-[10px] bg-[#1f2937] text-[#f4eedc] px-1.5 py-0.5">
-                TAHUN 2005
+              <span className="font-bold text-sm">
+                {order.isExpress ? "RESI KILAT (EXP)" : "RESI KARBON POS"}
               </span>
+              {order.isExpress ? (
+                <span className="text-[10px] bg-amber-600 text-white px-1.5 py-0.5 font-bold flex items-center gap-0.5">
+                  <Zap className="w-2.5 h-2.5" />
+                  KILAT
+                </span>
+              ) : (
+                <span className="text-[10px] bg-[#1f2937] text-[#f4eedc] px-1.5 py-0.5">
+                  TAHUN 2005
+                </span>
+              )}
             </div>
             <div>
               <div className="text-[10px] text-gray-600">NO. RESI</div>
@@ -214,8 +241,8 @@ export function PostalMinigame({
                 </div>
               </div>
               <div>
-                <div className="text-[10px] text-gray-600">PRANGKO</div>
-                <div className="font-bold">{formatRp(order.stampCost)}</div>
+                <div className="text-[10px] text-gray-600">BONUS</div>
+                <div className="font-bold text-emerald-800">{formatRp(order.wageBonus)}</div>
               </div>
             </div>
             <div className="text-[10px] text-gray-700 pt-1">
@@ -223,9 +250,7 @@ export function PostalMinigame({
             </div>
           </div>
 
-          {/* Right: Packing Controls */}
           <div className="md:col-span-7 space-y-3 text-xs">
-            {/* Step 1 Box */}
             <div>
               <div className="text-[11px] font-mono text-hud-muted mb-1">
                 1. Pilih Ukuran Kardus
@@ -234,7 +259,10 @@ export function PostalMinigame({
                 {BOX_SIZES.map((b) => (
                   <button
                     key={b}
-                    onClick={() => setSelectedBox(b)}
+                    onClick={() => {
+                      soundEngine.playClick();
+                      setSelectedBox(b);
+                    }}
                     className={`py-2 rounded border font-semibold ${
                       selectedBox === b
                         ? "bg-hud-accent text-black border-hud-accent"
@@ -247,17 +275,19 @@ export function PostalMinigame({
               </div>
             </div>
 
-            {/* Step 2 Padding */}
             <div>
               <div className="text-[11px] font-mono text-hud-muted mb-1">
-                2. Pilih Pelindung (Untuk barang pecah belah)
+                2. Pilih Pelindung (Ganda untuk Paket Kilat Pecah Belah)
               </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 {PADDING_TYPES.map((p) => (
                   <button
                     key={p}
-                    onClick={() => setSelectedPadding(p)}
-                    className={`py-2 px-1 rounded border font-semibold text-[11px] ${
+                    onClick={() => {
+                      soundEngine.playClick();
+                      setSelectedPadding(p);
+                    }}
+                    className={`py-1.5 px-2 rounded border font-semibold text-[11px] ${
                       selectedPadding === p
                         ? "bg-hud-accent text-black border-hud-accent"
                         : "bg-hud-bg border-hud-border text-hud-text hover:border-hud-muted"
@@ -269,7 +299,6 @@ export function PostalMinigame({
               </div>
             </div>
 
-            {/* Step 3 Dest Code */}
             <div>
               <div className="text-[11px] font-mono text-hud-muted mb-1">
                 3. Tempel Kode Resi Tujuan
@@ -278,7 +307,10 @@ export function PostalMinigame({
                 {DEST_CODES.map((d) => (
                   <button
                     key={d.code}
-                    onClick={() => setSelectedDest(d.code)}
+                    onClick={() => {
+                      soundEngine.playClick();
+                      setSelectedDest(d.code);
+                    }}
                     className={`py-1.5 rounded border font-mono text-[11px] ${
                       selectedDest === d.code
                         ? "bg-sky-400 text-black border-sky-400 font-bold"
@@ -291,10 +323,12 @@ export function PostalMinigame({
               </div>
             </div>
 
-            {/* Step 4 Tape & Stamp */}
             <div className="grid grid-cols-2 gap-2 pt-1">
               <button
-                onClick={() => setTaped((v) => !v)}
+                onClick={() => {
+                  soundEngine.playTapeTear();
+                  setTaped((v) => !v);
+                }}
                 className={`py-2 rounded border font-semibold flex items-center justify-center gap-1.5 ${
                   taped
                     ? "bg-emerald-600/30 border-emerald-500 text-emerald-200"
@@ -305,7 +339,10 @@ export function PostalMinigame({
                 {taped ? "Sudah Dilakban" : "Segel Lakban"}
               </button>
               <button
-                onClick={() => setStamped((v) => !v)}
+                onClick={() => {
+                  soundEngine.playStampThud();
+                  setStamped((v) => !v);
+                }}
                 className={`py-2 rounded border font-semibold flex items-center justify-center gap-1.5 ${
                   stamped
                     ? "bg-emerald-600/30 border-emerald-500 text-emerald-200"

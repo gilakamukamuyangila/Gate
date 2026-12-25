@@ -1,4 +1,4 @@
-import { ITEM_LABELS } from "../data/catalog";
+import { CROP_INFO, ITEM_LABELS } from "../data/catalog";
 import { EAST_PLOT, PLAYER_PLOT } from "../data/worldInit";
 import { GameState, Tile } from "../types";
 
@@ -53,15 +53,6 @@ function drawItemIcon(
       ctx.strokeStyle = tile.powered ? "#f59e0b" : "#374151";
       ctx.lineWidth = 1.5;
       ctx.stroke();
-      if (tile.powered) {
-        const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, 22);
-        g.addColorStop(0, "rgba(254, 240, 138, 0.35)");
-        g.addColorStop(1, "rgba(254, 240, 138, 0)");
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(cx, cy, 22, 0, Math.PI * 2);
-        ctx.fill();
-      }
       break;
     case "power_outlet":
       ctx.fillStyle = "#e5e7eb";
@@ -103,6 +94,16 @@ function drawItemIcon(
       ctx.font = "bold 6px monospace";
       ctx.textAlign = "center";
       ctx.fillText("500L", cx, cy + 2);
+      break;
+    case "garden_tap":
+      ctx.fillStyle = "#475569";
+      ctx.fillRect(px + 10, py + 8, 12, 16);
+      ctx.fillStyle = tile.hasWater ? "#38bdf8" : "#94a3b8";
+      ctx.beginPath();
+      ctx.arc(cx, cy - 2, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#0284c7";
+      ctx.fillRect(px + 14, py + 15, 4, 8);
       break;
     case "septic_tank":
       ctx.fillStyle = "#52525b";
@@ -193,6 +194,56 @@ function drawItemIcon(
   }
 }
 
+function drawCrop(
+  ctx: CanvasRenderingContext2D,
+  tile: Tile,
+  px: number,
+  py: number,
+  s: number,
+  timeSec: number
+) {
+  const crop = tile.crop;
+  if (!crop) return;
+  const cx = px + s / 2;
+  const cy = py + s / 2;
+  const info = CROP_INFO[crop.type];
+
+  if (crop.stage === "benih") {
+    ctx.fillStyle = "#a3e635";
+    ctx.beginPath();
+    ctx.arc(cx - 5, cy, 2.2, 0, Math.PI * 2);
+    ctx.arc(cx + 5, cy + 3, 2.2, 0, Math.PI * 2);
+    ctx.arc(cx, cy - 4, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (crop.stage === "tumbuh") {
+    ctx.fillStyle = "#16a34a";
+    ctx.beginPath();
+    ctx.ellipse(cx - 4, cy + 1, 5, 3, -0.4, 0, Math.PI * 2);
+    ctx.ellipse(cx + 4, cy + 1, 5, 3, 0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#4ade80";
+    ctx.beginPath();
+    ctx.arc(cx, cy - 3, 4, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // siap_panen with gentle pulsing sparkle
+    const pulse = 1 + Math.sin(timeSec * 5) * 0.1;
+    ctx.fillStyle = "#15803d";
+    ctx.beginPath();
+    ctx.arc(cx, cy, 9 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = info.color;
+    ctx.beginPath();
+    ctx.arc(cx - 3, cy - 2, 3.2, 0, Math.PI * 2);
+    ctx.arc(cx + 4, cy + 1, 3.2, 0, Math.PI * 2);
+    ctx.arc(cx, cy - 5, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#fde047";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(px + 3, py + 3, s - 6, s - 6);
+  }
+}
+
 export function renderGameCanvas(
   ctx: CanvasRenderingContext2D,
   state: GameState,
@@ -205,9 +256,19 @@ export function renderGameCanvas(
 
   ctx.clearRect(0, 0, w, h);
 
-  // Night lighting tint factor
   const hr = state.minuteOfDay / 60;
-  const isNight = hr < 5.5 || hr >= 18.5;
+  // Ambient lighting alpha by time of day
+  let nightAlpha = 0;
+  let nightColor = "10, 18, 36";
+  if (hr >= 19 || hr < 5) {
+    nightAlpha = 0.46;
+  } else if (hr >= 16.5 && hr < 19) {
+    nightAlpha = ((hr - 16.5) / 2.5) * 0.46;
+    nightColor = "42, 24, 28"; // warm dusk
+  } else if (hr >= 5 && hr < 7) {
+    nightAlpha = ((7 - hr) / 2) * 0.35;
+    nightColor = "30, 32, 48"; // cool dawn
+  }
 
   // 1. Base Floor / Terrain Layer
   for (let y = 0; y < state.mapHeight; y++) {
@@ -218,7 +279,6 @@ export function renderGameCanvas(
 
       switch (t.floor) {
         case "paddy": {
-          // Animated rice paddy ripples
           const ripple = Math.sin(timeSec * 1.4 + x * 0.45 + y * 0.6) * 8;
           ctx.fillStyle = `rgb(${84 + ripple * 0.5}, ${134 + ripple}, ${58})`;
           ctx.fillRect(px, py, s, s);
@@ -227,10 +287,9 @@ export function renderGameCanvas(
           break;
         }
         case "water_ditch": {
-          // Animated selokan water flow
           ctx.fillStyle = "#2b6cb0";
           ctx.fillRect(px, py, s, s);
-          const flow = ((timeSec * 28 + x * 12) % s);
+          const flow = (timeSec * 28 + x * 12) % s;
           ctx.fillStyle = "rgba(147, 197, 253, 0.35)";
           ctx.fillRect(px + flow - 8, py + (y % 2 === 0 ? 8 : 20), 12, 2);
           ctx.fillStyle = "#1e40af";
@@ -262,6 +321,19 @@ export function renderGameCanvas(
           ctx.fillStyle = t.zone === "expandable_plot" ? "#7e6e53" : "#8c7456";
           ctx.fillRect(px, py, s, s);
           break;
+        case "tilled_soil": {
+          const wet =
+            t.irrigated ||
+            state.weather === "hujan" ||
+            (t.crop && t.crop.moisture > 45);
+          ctx.fillStyle = wet ? "#4a321f" : "#785334";
+          ctx.fillRect(px, py, s, s);
+          ctx.fillStyle = wet ? "#3b2616" : "#614126";
+          for (let ry = 5; ry < s - 3; ry += 7) {
+            ctx.fillRect(px + 2, py + ry, s - 4, 2);
+          }
+          break;
+        }
         case "foundation":
           ctx.fillStyle = "#6b7280";
           ctx.fillRect(px, py, s, s);
@@ -283,7 +355,6 @@ export function renderGameCanvas(
           ctx.fillRect(px, py, s, s);
       }
 
-      // Subtle architectural grid line
       ctx.strokeStyle =
         state.overlay === "normal"
           ? "rgba(0,0,0,0.08)"
@@ -293,7 +364,7 @@ export function renderGameCanvas(
     }
   }
 
-  // Highlight Player Plot boundary & East Expandable Plot boundary
+  // Plot Boundaries
   ctx.save();
   ctx.strokeStyle = "rgba(229, 160, 13, 0.75)";
   ctx.lineWidth = 2;
@@ -316,7 +387,7 @@ export function renderGameCanvas(
   }
   ctx.restore();
 
-  // Zone Labels (subtle architectural map labels)
+  // Zone Labels
   ctx.fillStyle = "rgba(255,255,255,0.6)";
   ctx.font = "bold 11px monospace";
   ctx.textAlign = "left";
@@ -381,15 +452,16 @@ export function renderGameCanvas(
     }
   }
 
-  // 3. Items & Furniture
+  // 3. Crops & Items
   for (let y = 0; y < state.mapHeight; y++) {
     for (let x = 0; x < state.mapWidth; x++) {
       const t = state.tiles[y][x];
+      if (t.crop) drawCrop(ctx, t, x * s, y * s, s, timeSec);
       if (t.item) drawItemIcon(ctx, t, x * s, y * s, s);
     }
   }
 
-  // 4. Utility Overlays (Electrical / Plumbing)
+  // 4. Utility Overlays
   if (state.overlay === "electrical") {
     ctx.fillStyle = "rgba(10, 14, 18, 0.55)";
     ctx.fillRect(0, 0, w, h);
@@ -406,7 +478,6 @@ export function renderGameCanvas(
           const cy = py + s / 2;
           ctx.arc(cx, cy, 3, 0, Math.PI * 2);
           ctx.stroke();
-          // Connect to neighbors
           const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
           for (const [dx, dy] of dirs) {
             const nx = x + dx;
@@ -422,9 +493,7 @@ export function renderGameCanvas(
             }
           }
         }
-        if (t.item) {
-          drawItemIcon(ctx, t, px, py, s);
-        }
+        if (t.item) drawItemIcon(ctx, t, px, py, s);
       }
     }
   } else if (state.overlay === "plumbing") {
@@ -435,6 +504,10 @@ export function renderGameCanvas(
         const t = state.tiles[y][x];
         const px = x * s;
         const py = y * s;
+        if (t.irrigated) {
+          ctx.fillStyle = "rgba(56, 189, 248, 0.16)";
+          ctx.fillRect(px, py, s, s);
+        }
         const cx = px + s / 2;
         const cy = py + s / 2;
         const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -452,6 +525,7 @@ export function renderGameCanvas(
               (state.tiles[ny][nx].hasCleanPipe ||
                 state.tiles[ny][nx].item === "water_well" ||
                 state.tiles[ny][nx].item === "water_pump" ||
+                state.tiles[ny][nx].item === "garden_tap" ||
                 state.tiles[ny][nx].item === "bak_mandi" ||
                 state.tiles[ny][nx].item === "toilet_jongkok")
             ) {
@@ -490,6 +564,7 @@ export function renderGameCanvas(
           t.item === "water_well" ||
           t.item === "water_pump" ||
           t.item === "toren_air" ||
+          t.item === "garden_tap" ||
           t.item === "septic_tank" ||
           t.item === "bak_mandi" ||
           t.item === "toilet_jongkok"
@@ -516,25 +591,22 @@ export function renderGameCanvas(
     }
   }
 
-  // 6. Motor Bebek (2005 Commuter Motorbike)
+  // 6. Motor Bebek
   if (state.dot.bikeVisible) {
     const bx = state.dot.bikeX * s;
     const by = state.dot.bikeY * s;
     ctx.save();
     ctx.translate(bx, by);
     if (state.dot.bikeDir < 0) ctx.scale(-1, 1);
-    // Wheels
     ctx.fillStyle = "#111827";
     ctx.beginPath();
     ctx.arc(-10, 8, 5, 0, Math.PI * 2);
     ctx.arc(10, 8, 5, 0, Math.PI * 2);
     ctx.fill();
-    // Classic red/silver underbone body
     ctx.fillStyle = "#dc2626";
     ctx.fillRect(-9, -1, 18, 7);
     ctx.fillStyle = "#e5e7eb";
     ctx.fillRect(4, -5, 6, 6);
-    // Rider head when moving
     if (state.dot.activity === "commuting_to_work" || state.dot.activity === "commuting_home") {
       ctx.fillStyle = "#1d4ed8";
       ctx.beginPath();
@@ -544,16 +616,14 @@ export function renderGameCanvas(
     ctx.restore();
   }
 
-  // 7. Autonomous DOT Protagonist
+  // 7. DOT Protagonist
   if (!state.dot.atWork && state.dot.activity !== "commuting_to_work" && state.dot.activity !== "commuting_home") {
     const dx = state.dot.x * s + s / 2;
     const dy = state.dot.y * s + s / 2;
-    // Shadow
     ctx.fillStyle = "rgba(0,0,0,0.35)";
     ctx.beginPath();
     ctx.ellipse(dx, dy + 9, 8, 4, 0, 0, Math.PI * 2);
     ctx.fill();
-    // Body
     ctx.fillStyle = "#2563eb";
     ctx.beginPath();
     ctx.arc(dx, dy, 8, 0, Math.PI * 2);
@@ -561,13 +631,10 @@ export function renderGameCanvas(
     ctx.strokeStyle = "#fff";
     ctx.lineWidth = 2;
     ctx.stroke();
-    // Head
     ctx.fillStyle = "#fcd34d";
     ctx.beginPath();
     ctx.arc(dx, dy - 7, 5, 0, Math.PI * 2);
     ctx.fill();
-
-    // Small status dot above DOT
     ctx.fillStyle =
       state.dot.thoughtType === "danger"
         ? "#ef4444"
@@ -579,13 +646,54 @@ export function renderGameCanvas(
     ctx.fill();
   }
 
-  // 8. Night Ambient Overlay (subtle so grids remain readable)
-  if (isNight && state.overlay === "normal") {
-    ctx.fillStyle = "rgba(10, 18, 34, 0.28)";
-    ctx.fillRect(0, 0, w, h);
+  // 8. Weather Overcast & Animated Rain
+  if (state.overlay === "normal") {
+    if (state.weather === "mendung") {
+      ctx.fillStyle = "rgba(30, 41, 59, 0.16)";
+      ctx.fillRect(0, 0, w, h);
+    } else if (state.weather === "hujan") {
+      ctx.fillStyle = "rgba(15, 23, 42, 0.24)";
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = "rgba(186, 230, 253, 0.35)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      for (let i = 0; i < 95; i++) {
+        const rx = ((i * 97 + timeSec * 190) % (w + 60)) - 30;
+        const ry = ((i * 61 + timeSec * 460) % (h + 40)) - 20;
+        ctx.moveTo(rx, ry);
+        ctx.lineTo(rx - 7, ry + 16);
+      }
+      ctx.stroke();
+    }
   }
 
-  // 9. Hover Tile Ghost & Tooltip
+  // 9. Smooth Day/Night Ambient Lighting + Warm Radial Light Pools
+  if (nightAlpha > 0.01 && state.overlay === "normal") {
+    ctx.fillStyle = `rgba(${nightColor}, ${nightAlpha.toFixed(3)})`;
+    ctx.fillRect(0, 0, w, h);
+
+    // Warm light pools from powered light bulbs
+    for (let y = 0; y < state.mapHeight; y++) {
+      for (let x = 0; x < state.mapWidth; x++) {
+        const t = state.tiles[y][x];
+        if (t.item === "light_bulb" && t.powered) {
+          const cx = x * s + s / 2;
+          const cy = y * s + s / 2;
+          const radius = s * 3.4;
+          const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, radius);
+          grad.addColorStop(0, "rgba(254, 240, 138, 0.42)");
+          grad.addColorStop(0.5, "rgba(251, 191, 36, 0.14)");
+          grad.addColorStop(1, "rgba(251, 191, 36, 0)");
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  }
+
+  // 10. Hover Tile Ghost & Tooltip
   if (hoverTile) {
     const px = hoverTile.x * s;
     const py = hoverTile.y * s;
@@ -594,14 +702,25 @@ export function renderGameCanvas(
     ctx.strokeRect(px + 1, py + 1, s - 2, s - 2);
 
     const t = state.tiles[hoverTile.y]?.[hoverTile.x];
-    if (t && t.item && t.item !== "for_sale_sign") {
-      const label = ITEM_LABELS[t.item];
-      ctx.fillStyle = "rgba(17, 21, 24, 0.9)";
-      ctx.fillRect(px - 8, py - 20, label.length * 6.5 + 10, 16);
-      ctx.fillStyle = "#f8fafc";
-      ctx.font = "10px monospace";
-      ctx.textAlign = "left";
-      ctx.fillText(label, px - 3, py - 9);
+    if (t) {
+      let label: string | null = null;
+      if (t.item && t.item !== "for_sale_sign") {
+        label = ITEM_LABELS[t.item];
+      } else if (t.crop) {
+        const stageText =
+          t.crop.stage === "siap_panen"
+            ? "SIAP PANEN"
+            : `${Math.round(t.crop.progress)}%`;
+        label = `${CROP_INFO[t.crop.type].name} (${stageText} | Air ${Math.round(t.crop.moisture)}%)`;
+      }
+      if (label) {
+        ctx.fillStyle = "rgba(17, 21, 24, 0.9)";
+        ctx.fillRect(px - 8, py - 20, label.length * 6.2 + 12, 16);
+        ctx.fillStyle = "#f8fafc";
+        ctx.font = "10px monospace";
+        ctx.textAlign = "left";
+        ctx.fillText(label, px - 2, py - 9);
+      }
     }
   }
 }

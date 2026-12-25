@@ -1,8 +1,10 @@
-import { CATALOG_MAP, formatRp, toolToItemId } from "../data/catalog";
+import { soundEngine } from "../audio/soundEngine";
+import { CATALOG_MAP, CROP_INFO, formatRp, toolToCropType, toolToItemId } from "../data/catalog";
+import { generateBuyerOrder } from "../data/tasks";
 import { EAST_PLOT } from "../data/worldInit";
 import { stepDotAI } from "../systems/dotAI";
 import { recomputeUtilities } from "../systems/utilities";
-import { GameState, ToolId } from "../types";
+import { GameState, ToolId, WeatherType } from "../types";
 
 const DAYS_ID = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"];
 const MONTHS_ID = [
@@ -11,7 +13,6 @@ const MONTHS_ID = [
 ];
 
 export function formatGameDate(dayCount: number): string {
-  // Day 1 = Senin, 14 Maret 2005
   const d = new Date(2005, 2, 14 + (dayCount - 1));
   const dayName = DAYS_ID[(d.getDay() + 6) % 7];
   const monthName = MONTHS_ID[d.getMonth()];
@@ -30,7 +31,8 @@ export function addInboxMessage(
   sender: string,
   subject: string,
   body: string,
-  type: "note" | "bill" | "task" | "work" | "system" = "note"
+  type: "note" | "bill" | "task" | "work" | "system" | "event" = "note",
+  extra?: { billId?: string; offerCost?: number; offerTool?: ToolId }
 ): void {
   state.inbox.unshift({
     id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -40,25 +42,68 @@ export function addInboxMessage(
     body,
     type,
     read: false,
+    ...extra,
   });
-  if (state.inbox.length > 40) state.inbox.pop();
+  if (state.inbox.length > 45) state.inbox.pop();
+}
+
+export function payPlnBill(state: GameState, billId: string): { ok: boolean; msg: string } {
+  const bill = state.plnBills.find((b) => b.id === billId);
+  if (!bill || bill.paid) return { ok: false, msg: "Tagihan sudah lunas." };
+  if (state.money < bill.totalAmount) {
+    return { ok: false, msg: `Saldo tidak cukup (${formatRp(bill.totalAmount)}).` };
+  }
+  state.money -= bill.totalAmount;
+  state.dailyExpense += bill.totalAmount;
+  bill.paid = true;
+  // Reconnect if all overdue bills paid
+  const hasOverdue = state.plnBills.some((b) => !b.paid && state.dayCount > b.dueDay);
+  if (!hasOverdue && state.plnDisconnected) {
+    state.plnDisconnected = false;
+    recomputeUtilities(state, false);
+  }
+  soundEngine.playClick();
+  return { ok: true, msg: `Tagihan ${bill.periodLabel} lunas (${formatRp(bill.totalAmount)}).` };
+}
+
+export function fulfillBuyerOrder(state: GameState, orderId: string): { ok: boolean; msg: string } {
+  const order = state.buyerOrders.find((o) => o.id === orderId);
+  if (!order || order.completed) return { ok: false, msg: "Pesanan sudah selesai." };
+  const owned = state.pantry[order.crop] ?? 0;
+  if (owned < order.quantity) {
+    return {
+      ok: false,
+      msg: `Butuh ${order.quantity} ${CROP_INFO[order.crop].name}, stok Anda ${owned}.`,
+    };
+  }
+  state.pantry[order.crop] -= order.quantity;
+  state.money += order.totalPayout;
+  state.dailyIncome += order.totalPayout;
+  order.completed = true;
+  // Add a fresh replacement order
+  state.buyerOrders.push(generateBuyerOrder(state.dayCount + state.buyerOrders.length + 1));
+  if (state.buyerOrders.length > 6) {
+    state.buyerOrders = state.buyerOrders.filter((o) => !o.completed).slice(0, 4);
+  }
+  soundEngine.playPlace();
+  return {
+    ok: true,
+    msg: `Terjual ke ${order.buyerName} (+${formatRp(order.totalPayout)})`,
+  };
 }
 
 export function evaluateTasks(state: GameState): void {
-  const hasTvPowered = (() => {
-    let ceramicCount = 0;
-    let tvOk = false;
-    for (let y = 0; y < state.mapHeight; y++) {
-      for (let x = 0; x < state.mapWidth; x++) {
-        const t = state.tiles[y][x];
-        if (t.floor === "keramik_polos" && (t.zone === "player_plot" || t.zone === "expandable_plot")) {
-          ceramicCount++;
-        }
-        if (t.item === "crt_tv" && t.powered) tvOk = true;
+  let ceramicCount = 0;
+  let tvOk = false;
+  for (let y = 0; y < state.mapHeight; y++) {
+    for (let x = 0; x < state.mapWidth; x++) {
+      const t = state.tiles[y][x];
+      if (t.floor === "keramik_polos" && (t.zone === "player_plot" || t.zone === "expandable_plot")) {
+        ceramicCount++;
       }
+      if (t.item === "crt_tv" && t.powered) tvOk = true;
     }
-    return { ceramicCount, tvOk };
-  })();
+  }
 
   for (const task of state.tasks) {
     if (task.completed) continue;
@@ -79,15 +124,19 @@ export function evaluateTasks(state: GameState): void {
       case "task_first_shift":
         done = state.dot.workedToday && !state.shiftPrompt.open;
         break;
+      case "task_first_harvest":
+        done = state.cropsHarvestedTotal >= 1;
+        task.progressText = `${Math.min(1, state.cropsHarvestedTotal)}/1 panen`;
+        break;
       case "task_upgrade_mcb":
         done = state.electrical.mcbCapacity >= 900;
         break;
       case "task_entertainment":
-        done = hasTvPowered.tvOk;
+        done = tvOk;
         break;
       case "task_expand_house":
-        done = hasTvPowered.ceramicCount >= 10;
-        task.progressText = `${Math.min(10, hasTvPowered.ceramicCount)}/10 ubin`;
+        done = ceramicCount >= 10;
+        task.progressText = `${Math.min(10, ceramicCount)}/10 ubin`;
         break;
       case "task_buy_east_plot":
         done = state.landEastOwned;
@@ -112,20 +161,26 @@ export function claimTaskReward(state: GameState, taskId: string): boolean {
   task.claimed = true;
   state.money += task.reward;
   state.dailyIncome += task.reward;
+  soundEngine.playClick();
   return true;
 }
 
 export function resetBreaker(state: GameState): { ok: boolean; msg: string } {
+  if (state.plnDisconnected) {
+    return { ok: false, msg: "Meteran diputus PLN. Lunasi tagihan bulanan di Kotak Masuk dulu." };
+  }
   recomputeUtilities(state, false);
   if (state.electrical.loadWatt > state.electrical.mcbCapacity) {
     state.electrical.mcbTripped = true;
+    soundEngine.playBreakerTrip();
     return {
       ok: false,
-      msg: `Beban (${state.electrical.loadWatt} W) melebihi kapasitas MCB (${state.electrical.mcbCapacity} W)! Matikan saklar atau upgrade MCB.`,
+      msg: `Beban (${state.electrical.loadWatt} W) melebihi kapasitas MCB (${state.electrical.mcbCapacity} W)!`,
     };
   }
   state.electrical.mcbTripped = false;
   recomputeUtilities(state, true);
+  soundEngine.playClick();
   return { ok: true, msg: "MCB berhasil dihidupkan kembali." };
 }
 
@@ -148,7 +203,6 @@ export function purchaseEastLandDeed(state: GameState): { ok: boolean; msg: stri
       }
     }
   }
-  // Open dividing bamboo fence between starter and east plot
   for (let y = 9; y <= 18; y++) {
     if (state.tiles[y][27].wall === "fence_bambu") {
       state.tiles[y][27].wall = "none";
@@ -158,9 +212,10 @@ export function purchaseEastLandDeed(state: GameState): { ok: boolean; msg: stri
     state,
     "Kantor Desa Suka Maju",
     "Akta Jual Beli Tanah Timur Sah",
-    `Pembayaran ${formatRp(cost)} lunas. Pagar pembatas dibuka, tanah kosong timur siap dibangun!`,
+    `Pembayaran ${formatRp(cost)} lunas. Pagar pembatas dibuka, tanah kosong timur siap dibangun atau ditanami!`,
     "system"
   );
+  soundEngine.playPlace();
   evaluateTasks(state);
   return { ok: true, msg: "Sertifikat Tanah Timur berhasil dibeli!" };
 }
@@ -176,11 +231,21 @@ export function applyToolAtTile(
   }
   const tile = state.tiles[ty][tx];
 
-  // Select tool toggles wall switches or inspects
+  // Select tool toggles switches, resets MCB, or harvests ripe crop manually
   if (tool === "select") {
+    if (tile.crop && tile.crop.stage === "siap_panen") {
+      const type = tile.crop.type;
+      state.pantry[type] = (state.pantry[type] ?? 0) + 1;
+      state.cropsHarvestedTotal += 1;
+      tile.crop = null;
+      soundEngine.playPlace();
+      evaluateTasks(state);
+      return { ok: true, msg: `Panen manual: +1 ${CROP_INFO[type].name}` };
+    }
     if (tile.item === "wall_switch") {
       tile.switchOn = !tile.switchOn;
       recomputeUtilities(state, true);
+      soundEngine.playClick();
       return {
         ok: true,
         msg: tile.switchOn ? "Saklar dinyalakan." : "Saklar dimatikan.",
@@ -198,7 +263,6 @@ export function applyToolAtTile(
     return purchaseEastLandDeed(state);
   }
 
-  // Only allow building inside player plot (unless expandable is bought)
   if (tile.zone !== "player_plot") {
     if (tile.zone === "expandable_plot") {
       return { ok: false, msg: "Beli Sertifikat Tanah Timur di tab Land Deeds terlebih dahulu." };
@@ -206,10 +270,12 @@ export function applyToolAtTile(
     return { ok: false, msg: "Tidak dapat membangun di luar batas tanah Anda." };
   }
 
-  // Demolish
   if (tool === "demolish") {
     let refunded = 0;
-    if (tile.item) {
+    if (tile.crop) {
+      tile.crop = null;
+      refunded += 3000;
+    } else if (tile.item) {
       tile.item = null;
       refunded += 15000;
     } else if (tile.hasWire && state.overlay === "electrical") {
@@ -239,6 +305,7 @@ export function applyToolAtTile(
       state.dailyIncome += refunded;
       recomputeUtilities(state, false);
       evaluateTasks(state);
+      soundEngine.playClick();
       return { ok: true, msg: `Dibongkar (+${formatRp(refunded)})` };
     }
     return { ok: false };
@@ -247,10 +314,35 @@ export function applyToolAtTile(
   const catalogItem = CATALOG_MAP[tool];
   if (!catalogItem) return { ok: false };
 
-  // Avoid double-charging if exact same thing already present
+  // Crop planting requires tilled soil
+  const cropType = toolToCropType(tool);
+  if (cropType) {
+    if (tile.floor !== "tilled_soil") {
+      return { ok: false, msg: "Tanam bibit di atas Petak Tanah Garapan." };
+    }
+    if (tile.crop) {
+      return { ok: false, msg: "Petak sudah terisi tanaman." };
+    }
+    if (state.money < catalogItem.cost) {
+      return { ok: false, msg: `Rupiah tidak cukup (${formatRp(catalogItem.cost)}).` };
+    }
+    tile.crop = {
+      type: cropType,
+      progress: 0,
+      moisture: tile.irrigated || state.weather === "hujan" ? 85 : 55,
+      stage: "benih",
+    };
+    state.money -= catalogItem.cost;
+    state.dailyExpense += catalogItem.cost;
+    soundEngine.playPlace();
+    return { ok: true, msg: `Menanam ${CROP_INFO[cropType].name}` };
+  }
+
+  // Avoid double charging
   if (tool === "floor_foundation" && tile.floor === "foundation") return { ok: false };
   if (tool === "floor_semen" && tile.floor === "semen_plester") return { ok: false };
   if (tool === "floor_keramik" && tile.floor === "keramik_polos") return { ok: false };
+  if (tool === "garden_soil" && tile.floor === "tilled_soil") return { ok: false };
   if (tool === "wall_bilik" && tile.wall === "bilik_bambu") return { ok: false };
   if (tool === "wall_batako" && tile.wall === "batako") return { ok: false };
   if (tool === "wall_bata" && tile.wall === "bata_merah") return { ok: false };
@@ -264,18 +356,24 @@ export function applyToolAtTile(
     return { ok: false, msg: `Rupiah tidak cukup (${formatRp(catalogItem.cost)}).` };
   }
 
-  // Apply placement
   switch (tool) {
     case "floor_foundation":
       tile.floor = "foundation";
+      tile.crop = null;
       break;
     case "floor_semen":
       tile.floor = "semen_plester";
       tile.hasRoof = true;
+      tile.crop = null;
       break;
     case "floor_keramik":
       tile.floor = "keramik_polos";
       tile.hasRoof = true;
+      tile.crop = null;
+      break;
+    case "garden_soil":
+      tile.floor = "tilled_soil";
+      tile.hasRoof = false;
       break;
     case "wall_bilik":
       tile.wall = "bilik_bambu";
@@ -306,7 +404,6 @@ export function applyToolAtTile(
       if (!itemId) return { ok: false };
       if (tile.item === itemId) return { ok: false };
       tile.item = itemId;
-      // Automatically place copper wire under electrical appliances/meters/MCB for convenience
       if (
         itemId === "pln_meter" ||
         itemId === "mcb_450" ||
@@ -319,6 +416,9 @@ export function applyToolAtTile(
         tile.hasWire = true;
         tile.switchOn = true;
       }
+      if (itemId === "garden_tap") {
+        tile.hasCleanPipe = true;
+      }
       break;
     }
   }
@@ -327,20 +427,109 @@ export function applyToolAtTile(
   state.dailyExpense += catalogItem.cost;
   recomputeUtilities(state, false);
   evaluateTasks(state);
+  soundEngine.playPlace();
   return { ok: true };
+}
+
+function stepWeatherAndCrops(state: GameState, deltaMinutes: number): void {
+  const deltaHours = deltaMinutes / 60;
+  // Weather state transitions
+  state.weatherTimerMin -= deltaMinutes;
+  if (state.weatherTimerMin <= 0) {
+    const r = Math.random();
+    const next: WeatherType = r < 0.55 ? "cerah" : r < 0.8 ? "mendung" : "hujan";
+    state.weather = next;
+    state.weatherTimerMin = 240 + Math.floor(Math.random() * 360);
+    if (next === "hujan") {
+      addInboxMessage(
+        state,
+        "BMKG / Info Kampung",
+        "Hujan Kampung Turun",
+        "Hujan membasahi kebun secara alami dan mengisi ulang Toren Air di halaman.",
+        "event"
+      );
+    }
+  }
+
+  // Refill toren during rain
+  if (state.plumbing.hasToren) {
+    if (state.weather === "hujan") {
+      state.plumbing.torenLevel = Math.min(100, (state.plumbing.torenLevel ?? 50) + deltaHours * 18);
+    } else if (state.plumbing.pumpPowered) {
+      state.plumbing.torenLevel = Math.min(100, (state.plumbing.torenLevel ?? 50) + deltaHours * 25);
+    } else {
+      state.plumbing.torenLevel = Math.max(0, (state.plumbing.torenLevel ?? 50) - deltaHours * 1.2);
+    }
+  }
+
+  // Daylight factor for crop growth
+  const hr = state.minuteOfDay / 60;
+  const isDaylight = hr >= 6 && hr <= 18;
+  const isRain = state.weather === "hujan";
+
+  for (let y = 0; y < state.mapHeight; y++) {
+    for (let x = 0; x < state.mapWidth; x++) {
+      const t = state.tiles[y][x];
+      if (!t.crop) continue;
+      const info = CROP_INFO[t.crop.type];
+
+      if (t.irrigated || isRain) {
+        t.crop.moisture = Math.min(100, t.crop.moisture + deltaHours * 28);
+      } else {
+        t.crop.moisture = Math.max(0, t.crop.moisture - deltaHours * info.waterDrainPerHour);
+      }
+
+      if (t.crop.stage !== "siap_panen" && t.crop.moisture > 15) {
+        const sunMult = isDaylight ? 1.0 : 0.35;
+        const wetMult = t.crop.moisture > 40 ? 1.0 : 0.55;
+        t.crop.progress = Math.min(
+          100,
+          t.crop.progress + deltaHours * info.growthPerHour * sunMult * wetMult
+        );
+        if (t.crop.progress >= 100) t.crop.stage = "siap_panen";
+        else if (t.crop.progress >= 35) t.crop.stage = "tumbuh";
+      }
+    }
+  }
+}
+
+function triggerNarrativeEvent(state: GameState): void {
+  const pool = [
+    {
+      sender: "Bu RT 03",
+      subject: "Arisan & Kabar Jalan Desa",
+      body: "Bulan ini kas kampung dipakai untuk menambal aspal jalan desa dekat pos ronda. Semoga arus paket makin lancar!",
+    },
+    {
+      sender: "Pak Maman (Tetangga Barat)",
+      subject: "Tawaran TV Tabung Bekas",
+      body: "Ada tetangga pindah kota yang menjual TV tabung 21 inci mulus. Kalau belum punya, segera beli di tab Furniture ya.",
+    },
+    {
+      sender: "Mang Ujang (Pasar)",
+      subject: "Harga Cabai Rawit Naik!",
+      body: "Permintaan cabai rawit dan tomat segar lagi bagus di pasar kecamatan. Cek daftar Pesanan Tengkulak di sidebar kanan.",
+    },
+  ];
+  const pick = pool[state.dayCount % pool.length];
+  addInboxMessage(state, pick.sender, pick.subject, pick.body, "event");
 }
 
 export function stepSimulation(state: GameState, realDeltaSec: number): void {
   state.tickCount++;
   if (state.speed === 0 || state.shiftPrompt.open) return;
 
-  // Game speed: 1x = 4 game minutes per real second
   const speedMult = state.speed === 1 ? 4 : state.speed === 2 ? 12 : 30;
   const deltaMinutes = Math.min(realDeltaSec, 0.1) * speedMult;
 
   state.minuteOfDay += deltaMinutes;
 
-  // New day rollover
+  // Accumulate Watt-hour usage when power is active
+  if (!state.electrical.mcbTripped && !state.plnDisconnected && state.electrical.loadWatt > 0) {
+    state.whAccumulated += state.electrical.loadWatt * (deltaMinutes / 60);
+  }
+
+  // Day rollover
   if (state.minuteOfDay >= 1440) {
     state.minuteOfDay -= 1440;
     state.dayCount += 1;
@@ -348,28 +537,74 @@ export function stepSimulation(state: GameState, realDeltaSec: number): void {
     state.dailyIncome = 0;
     state.dailyExpense = 0;
 
-    // 2005 Paper utility bill every 3 days
-    if (state.dayCount - state.lastBillDay >= 3) {
+    // Periodic 2005 narrative events every 4 days
+    if (state.dayCount - state.lastNarrativeEventDay >= 4) {
+      state.lastNarrativeEventDay = state.dayCount;
+      triggerNarrativeEvent(state);
+    }
+
+    // Monthly itemized 2005 PLN Electricity Bill (every 30 in-game days)
+    if (state.dayCount - state.lastBillDay >= 30) {
       state.lastBillDay = state.dayCount;
-      const elecBill = Math.max(18000, Math.round(state.electrical.loadWatt * 180));
-      const waterBill = state.plumbing.hasPump ? 12000 : 0;
-      const totalBill = elecBill + waterBill;
-      state.money -= totalBill;
-      state.dailyExpense += totalBill;
+      const kwh = Math.max(8, Math.round(state.whAccumulated / 1000));
+      const tariffBase = state.electrical.mcbCapacity >= 900 ? 22000 : 12000;
+      const usageCost = kwh * 550; // Realistic 2005 Rp/kWh
+      const totalAmount = tariffBase + usageCost;
+      const billId = `pln_bill_${state.dayCount}`;
+      state.plnBills.unshift({
+        id: billId,
+        periodLabel: `Bulan ke-${Math.ceil(state.dayCount / 30)}`,
+        issuedDay: state.dayCount,
+        dueDay: state.dayCount + 7,
+        kwhUsed: kwh,
+        tariffBase,
+        usageCost,
+        totalAmount,
+        paid: false,
+        overdueNotified: false,
+      });
+      state.whAccumulated = 0;
       addInboxMessage(
         state,
-        "PLN & Rekening 2005",
-        `Tagihan Utilitas Hari ${state.dayCount}`,
-        `Pembayaran rekening kertas otomatis: Listrik ${formatRp(elecBill)}${waterBill > 0 ? ` + Air/Pompa ${formatRp(waterBill)}` : ""} = ${formatRp(totalBill)}.`,
-        "bill"
+        "PLN Ranting Kecamatan",
+        `Tagihan Listrik PLN 2005 (${formatRp(totalAmount)})`,
+        `Pemakaian: ${kwh} kWh × Rp 550 = ${formatRp(usageCost)} + Abodemen ${formatRp(tariffBase)}. Jatuh tempo hari ke-${state.dayCount + 7}.`,
+        "bill",
+        { billId }
       );
+    }
+
+    // Check overdue PLN bills
+    for (const bill of state.plnBills) {
+      if (!bill.paid && state.dayCount > bill.dueDay) {
+        state.plnDisconnected = true;
+        recomputeUtilities(state, true);
+        if (!bill.overdueNotified) {
+          bill.overdueNotified = true;
+          addInboxMessage(
+            state,
+            "PLN Ranting Kecamatan",
+            "PERINGATAN: Meteran Diputus Sementara",
+            `Tagihan ${bill.periodLabel} melewati jatuh tempo. Lunasi di Kotak Masuk agar listrik kembali menyala.`,
+            "bill",
+            { billId: bill.id }
+          );
+        }
+      }
     }
   }
 
-  // Step DOT autonomous AI
+  // Step weather, crops, and DOT AI
+  stepWeatherAndCrops(state, deltaMinutes);
   stepDotAI(state, deltaMinutes);
 
-  // Periodically recompute tasks
+  // Ambient sound pulse (rain / night crickets)
+  const hr = state.minuteOfDay / 60;
+  const isNight = hr >= 19 || hr < 5;
+  if (state.weather === "hujan" || isNight) {
+    soundEngine.playAmbientPulse(state.weather === "hujan", isNight);
+  }
+
   if (state.tickCount % 30 === 0) {
     evaluateTasks(state);
   }

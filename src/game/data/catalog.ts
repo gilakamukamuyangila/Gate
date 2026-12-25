@@ -1,4 +1,54 @@
-import { CatalogItem, ItemId, ToolId } from "../types";
+import { CatalogItem, CropType, ItemId, ToolId } from "../types";
+
+export const CROP_INFO: Record<
+  CropType,
+  {
+    name: string;
+    seedCost: number;
+    sellPrice: number;
+    growthPerHour: number;
+    waterDrainPerHour: number;
+    hungerRestore: number;
+    color: string;
+  }
+> = {
+  kangkung: {
+    name: "Kangkung",
+    seedCost: 8000,
+    sellPrice: 22000,
+    growthPerHour: 7.5,
+    waterDrainPerHour: 4.5,
+    hungerRestore: 28,
+    color: "#22c55e",
+  },
+  cabai_rawit: {
+    name: "Cabai Rawit",
+    seedCost: 18000,
+    sellPrice: 52000,
+    growthPerHour: 4.2,
+    waterDrainPerHour: 4.0,
+    hungerRestore: 18,
+    color: "#ef4444",
+  },
+  tomat: {
+    name: "Tomat",
+    seedCost: 12000,
+    sellPrice: 36000,
+    growthPerHour: 5.4,
+    waterDrainPerHour: 4.2,
+    hungerRestore: 32,
+    color: "#f97316",
+  },
+  singkong: {
+    name: "Singkong",
+    seedCost: 10000,
+    sellPrice: 30000,
+    growthPerHour: 4.8,
+    waterDrainPerHour: 2.0,
+    hungerRestore: 45,
+    color: "#a16207",
+  },
+};
 
 export const CATALOG: CatalogItem[] = [
   // Structure
@@ -110,7 +160,7 @@ export const CATALOG: CatalogItem[] = [
   {
     id: "elec_bulb",
     name: "Lampu Pijar / Neon",
-    shortDesc: "Penerangan ruang (20 W)",
+    shortDesc: "Penerangan ruang & malam (20 W)",
     category: "electrical",
     cost: 22000,
     wattage: 20,
@@ -145,7 +195,7 @@ export const CATALOG: CatalogItem[] = [
   {
     id: "plumb_toren",
     name: "Toren Air 500L",
-    shortDesc: "Menjaga tekanan air tetap stabil",
+    shortDesc: "Menjaga tekanan & diisi ulang hujan",
     category: "plumbing",
     cost: 280000,
   },
@@ -171,6 +221,51 @@ export const CATALOG: CatalogItem[] = [
     shortDesc: "Penampungan limbah higienis",
     category: "plumbing",
     cost: 240000,
+  },
+
+  // Gardening & Irrigation (Phase 2)
+  {
+    id: "garden_soil",
+    name: "Petak Tanah Garapan",
+    shortDesc: "Lahan gembur untuk tanam sayur",
+    category: "gardening",
+    cost: 10000,
+  },
+  {
+    id: "garden_tap",
+    name: "Keran Kebun / Irigasi",
+    shortDesc: "Smb. pipa bersih: irigasi radius 2 ubin",
+    category: "gardening",
+    cost: 48000,
+    requiresCleanWater: true,
+  },
+  {
+    id: "crop_kangkung",
+    name: "Bibit Kangkung",
+    shortDesc: "Panen cepat, cocok untuk tumis",
+    category: "gardening",
+    cost: CROP_INFO.kangkung.seedCost,
+  },
+  {
+    id: "crop_cabai",
+    name: "Bibit Cabai Rawit",
+    shortDesc: "Harga jual tinggi di tengkulak",
+    category: "gardening",
+    cost: CROP_INFO.cabai_rawit.seedCost,
+  },
+  {
+    id: "crop_tomat",
+    name: "Bibit Tomat",
+    shortDesc: "Seimbang untuk masak & dijual",
+    category: "gardening",
+    cost: CROP_INFO.tomat.seedCost,
+  },
+  {
+    id: "crop_singkong",
+    name: "Bibit Singkong",
+    shortDesc: "Tahan kering, hemat air & kenyang",
+    category: "gardening",
+    cost: CROP_INFO.singkong.seedCost,
   },
 
   // Furniture & Appliances
@@ -202,7 +297,7 @@ export const CATALOG: CatalogItem[] = [
   {
     id: "furn_stove",
     name: "Kompor Minyak / Gas",
-    shortDesc: "Masak makanan murah di rumah",
+    shortDesc: "Masak hasil kebun gratis di rumah",
     category: "furniture",
     cost: 140000,
   },
@@ -278,6 +373,7 @@ export const ITEM_LABELS: Record<ItemId, string> = {
   pipe_clean: "Pipa Bersih",
   pipe_waste: "Pipa Limbah",
   septic_tank: "Septic Tank",
+  garden_tap: "Keran Kebun",
   bed_single: "Kasur Kayu",
   bak_mandi: "Bak Mandi",
   toilet_jongkok: "WC Jongkok",
@@ -303,6 +399,7 @@ export function toolToItemId(tool: ToolId): ItemId | null {
     case "plumb_pump": return "water_pump";
     case "plumb_toren": return "toren_air";
     case "plumb_septic": return "septic_tank";
+    case "garden_tap": return "garden_tap";
     case "furn_bed": return "bed_single";
     case "furn_bak_mandi": return "bak_mandi";
     case "furn_toilet": return "toilet_jongkok";
@@ -311,6 +408,16 @@ export function toolToItemId(tool: ToolId): ItemId | null {
     case "furn_radio": return "radio_portable";
     case "furn_fridge": return "mini_fridge";
     case "furn_dining": return "dining_set";
+    default: return null;
+  }
+}
+
+export function toolToCropType(tool: ToolId): CropType | null {
+  switch (tool) {
+    case "crop_kangkung": return "kangkung";
+    case "crop_cabai": return "cabai_rawit";
+    case "crop_tomat": return "tomat";
+    case "crop_singkong": return "singkong";
     default: return null;
   }
 }

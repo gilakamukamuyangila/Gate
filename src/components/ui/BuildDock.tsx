@@ -7,6 +7,7 @@ import {
   Hammer,
   MousePointerClick,
   Sofa,
+  Sprout,
   Trash2,
   Zap,
 } from "lucide-react";
@@ -28,6 +29,7 @@ const CATEGORIES: Array<{
   { id: "structure", label: "Structure", icon: Building2 },
   { id: "electrical", label: "Electrical", icon: Zap },
   { id: "plumbing", label: "Plumbing", icon: Droplets },
+  { id: "gardening", label: "Kebun & Irigasi", icon: Sprout },
   { id: "furniture", label: "Furniture", icon: Sofa },
   { id: "deeds", label: "Land Deeds", icon: FileBadge },
 ];
@@ -42,7 +44,6 @@ export function BuildDock({
 
   return (
     <footer className="bg-hud-panel border-t border-hud-border shrink-0">
-      {/* Category Row */}
       <div className="flex items-center justify-between px-3 border-b border-hud-border">
         <div className="flex items-center gap-1 overflow-x-auto">
           {CATEGORIES.map((cat) => {
@@ -65,7 +66,6 @@ export function BuildDock({
           })}
         </div>
 
-        {/* Select & Demolish Tools */}
         <div className="flex items-center gap-1.5 py-1 shrink-0">
           <button
             onClick={() => onSelectTool("select")}
@@ -76,7 +76,7 @@ export function BuildDock({
             }`}
           >
             <MousePointerClick className="w-3.5 h-3.5" />
-            Pilih / Saklar
+            Pilih / Panen
           </button>
           <button
             onClick={() => onSelectTool("demolish")}
@@ -92,7 +92,6 @@ export function BuildDock({
         </div>
       </div>
 
-      {/* Item Strip */}
       <div className="px-3 py-2 flex items-center gap-2 overflow-x-auto">
         {items.map((item) => {
           const isDeed = item.id === "deed_east_plot";

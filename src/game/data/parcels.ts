@@ -3,6 +3,7 @@ import { BoxSize, PaddingType, ParcelOrder } from "../types";
 const PARCEL_TEMPLATES: Array<{
   itemName: string;
   fragile: boolean;
+  isExpress?: boolean;
   weightKg: number;
   requiredBox: BoxSize;
   requiredPadding: PaddingType;
@@ -55,22 +56,24 @@ const PARCEL_TEMPLATES: Array<{
     wageBonus: 30000,
   },
   {
-    itemName: "Lampu Neon & Bohlam Kaca",
+    itemName: "Lampu Neon & Bohlam Kaca (KILAT)",
     fragile: true,
+    isExpress: true,
     weightKg: 1.6,
     requiredBox: "Besar",
-    requiredPadding: "Kardus Lipat",
-    stampCost: 8500,
-    wageBonus: 35000,
+    requiredPadding: "Ganda (Koran + Kardus)",
+    stampCost: 14500,
+    wageBonus: 52000,
   },
   {
-    itemName: "Komik & Majalah Komputer 2005",
-    fragile: false,
-    weightKg: 1.1,
+    itemName: "Dokumen Akta Tanah & Foto Kaca (KILAT)",
+    fragile: true,
+    isExpress: true,
+    weightKg: 0.8,
     requiredBox: "Sedang",
-    requiredPadding: "Koran Bekas",
-    stampCost: 5500,
-    wageBonus: 21000,
+    requiredPadding: "Ganda (Koran + Kardus)",
+    stampCost: 12500,
+    wageBonus: 48000,
   },
   {
     itemName: "Botol Sirup Kaca & Madu",
@@ -96,11 +99,13 @@ export function generateParcelOrder(seedIndex: number): ParcelOrder {
   const tpl = PARCEL_TEMPLATES[Math.floor(Math.random() * PARCEL_TEMPLATES.length)];
   const dest = DESTINATIONS[Math.floor(Math.random() * DESTINATIONS.length)];
   const serial = String(1040 + seedIndex * 17 + Math.floor(Math.random() * 80));
+  const isExpress = Boolean(tpl.isExpress);
   return {
     id: `parcel_${Date.now()}_${seedIndex}`,
-    resiCode: `POS05-${dest.code}-${serial}`,
+    resiCode: `${isExpress ? "KLT05" : "POS05"}-${dest.code}-${serial}`,
     itemName: tpl.itemName,
     fragile: tpl.fragile,
+    isExpress,
     weightKg: tpl.weightKg,
     destCode: dest.code,
     destCity: dest.city,
@@ -108,6 +113,7 @@ export function generateParcelOrder(seedIndex: number): ParcelOrder {
     requiredPadding: tpl.requiredPadding,
     stampCost: tpl.stampCost,
     wageBonus: tpl.wageBonus,
+    timeLimitSec: isExpress ? 18 : 30,
   };
 }
 

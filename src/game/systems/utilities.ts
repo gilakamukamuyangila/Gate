@@ -1,3 +1,4 @@
+import { soundEngine } from "../audio/soundEngine";
 import { ITEM_WATTAGE } from "../data/catalog";
 import { GameState, Tile } from "../types";
 
@@ -36,7 +37,8 @@ function isCleanPipeNode(t: Tile): boolean {
     t.item === "water_pump" ||
     t.item === "toren_air" ||
     t.item === "bak_mandi" ||
-    t.item === "toilet_jongkok"
+    t.item === "toilet_jongkok" ||
+    t.item === "garden_tap"
   );
 }
 
@@ -52,14 +54,15 @@ function isWastePipeNode(t: Tile): boolean {
 
 export function recomputeUtilities(state: GameState, preserveTrip = true): void {
   const { tiles, mapWidth, mapHeight } = state;
+  const wasTripped = state.electrical.mcbTripped;
 
-  // Reset tile flags
   const meterTiles: Tile[] = [];
   const mcbTiles: Tile[] = [];
   const wellTiles: Tile[] = [];
   const torenTiles: Tile[] = [];
   const septicTiles: Tile[] = [];
   const fixtureTiles: Tile[] = [];
+  const gardenTapTiles: Tile[] = [];
   const electricDevices: Tile[] = [];
 
   for (let y = 0; y < mapHeight; y++) {
@@ -70,6 +73,7 @@ export function recomputeUtilities(state: GameState, preserveTrip = true): void 
       t.waterPressure = "none";
       t.hasDrainage = false;
       t.drainToDitch = false;
+      t.irrigated = false;
 
       if (t.item === "pln_meter") meterTiles.push(t);
       if (t.item === "mcb_450" || t.item === "mcb_900" || t.item === "mcb_1300") {
@@ -78,6 +82,7 @@ export function recomputeUtilities(state: GameState, preserveTrip = true): void 
       if (t.item === "water_well") wellTiles.push(t);
       if (t.item === "toren_air") torenTiles.push(t);
       if (t.item === "septic_tank") septicTiles.push(t);
+      if (t.item === "garden_tap") gardenTapTiles.push(t);
       if (t.item === "bak_mandi" || t.item === "toilet_jongkok") {
         fixtureTiles.push(t);
       }
@@ -98,7 +103,6 @@ export function recomputeUtilities(state: GameState, preserveTrip = true): void 
   const hasMeter = meterTiles.length > 0;
   const hasMcb = mcbTiles.length > 0;
 
-  // Step 1: BFS from PLN meters along conductive tiles to find reachable MCB and energized grid
   const energized = new Set<string>();
   let mcbConnected = false;
 
@@ -126,7 +130,6 @@ export function recomputeUtilities(state: GameState, preserveTrip = true): void 
         if (visited.has(key)) continue;
         const nt = tiles[ny][nx];
         if (!isConductive(nt)) continue;
-        // Respect off wall switches
         if (nt.item === "wall_switch" && !nt.switchOn) {
           visited.add(key);
           energized.add(key);
@@ -140,7 +143,7 @@ export function recomputeUtilities(state: GameState, preserveTrip = true): void 
 
   let totalLoad = 0;
   let poweredDevices = 0;
-  const activeGrid = hasMeter && hasMcb && mcbConnected;
+  const activeGrid = hasMeter && hasMcb && mcbConnected && !state.plnDisconnected;
 
   if (activeGrid) {
     for (const d of electricDevices) {
@@ -155,6 +158,10 @@ export function recomputeUtilities(state: GameState, preserveTrip = true): void 
     tripped = true;
   } else if (activeGrid && totalLoad <= mcbCapacity && !preserveTrip) {
     tripped = false;
+  }
+
+  if (tripped && !wasTripped) {
+    soundEngine.playBreakerTrip();
   }
 
   if (activeGrid && !tripped) {
@@ -175,10 +182,10 @@ export function recomputeUtilities(state: GameState, preserveTrip = true): void 
     loadWatt: activeGrid ? totalLoad : 0,
     poweredDevices,
     totalDevices: electricDevices.length,
+    disconnectedByPln: state.plnDisconnected,
   };
 
   // --- PLUMBING: CLEAN WATER NETWORK ---
-  // BFS from Wells along clean pipes
   const hasWell = wellTiles.length > 0;
   let hasPump = false;
   let pumpPowered = false;
@@ -208,7 +215,6 @@ export function recomputeUtilities(state: GameState, preserveTrip = true): void 
     }
   }
 
-  // Also detect any pump/toren placed anywhere on clean network
   const hasTorenConnected = torenTiles.some((t) => cleanReach.has(`${t.x},${t.y}`));
   const anyPump = (() => {
     for (let y = 0; y < mapHeight; y++) {
@@ -221,10 +227,10 @@ export function recomputeUtilities(state: GameState, preserveTrip = true): void 
 
   let pressure: "ok" | "low" | "none" = "none";
   if (hasWell && cleanReach.size > wellTiles.length) {
-    if (pumpPowered || hasTorenConnected) {
+    if (pumpPowered || (hasTorenConnected && (state.plumbing?.torenLevel ?? 60) > 5)) {
       pressure = "ok";
     } else {
-      pressure = "low"; // Gravity/manual draw from well without powered pump
+      pressure = "low";
     }
   } else if (hasWell) {
     pressure = "low";
@@ -237,8 +243,22 @@ export function recomputeUtilities(state: GameState, preserveTrip = true): void 
     t.waterPressure = pressure;
   }
 
+  // Garden tap irrigation radius (2 tiles around any active tap)
+  for (const tap of gardenTapTiles) {
+    if (!tap.hasWater) continue;
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const nx = tap.x + dx;
+        const ny = tap.y + dy;
+        if (!inBounds(state, nx, ny)) continue;
+        if (Math.abs(dx) + Math.abs(dy) <= 3) {
+          tiles[ny][nx].irrigated = true;
+        }
+      }
+    }
+  }
+
   // --- PLUMBING: WASTEWATER DRAINAGE NETWORK ---
-  // BFS from Septic Tanks AND from rear Selokan (ditch) along waste pipes
   const septicReach = new Set<string>();
   const ditchReach = new Set<string>();
 
@@ -261,7 +281,6 @@ export function recomputeUtilities(state: GameState, preserveTrip = true): void 
     }
   }
 
-  // Ditch edges (tiles adjacent to selokan with waste pipe)
   const ditchSeeds: Tile[] = [];
   for (let y = 0; y < mapHeight; y++) {
     for (let x = 0; x < mapWidth; x++) {
@@ -334,5 +353,6 @@ export function recomputeUtilities(state: GameState, preserveTrip = true): void 
     connectedFixtures,
     drainedFixtures,
     dischargesToDitch,
+    torenLevel: state.plumbing?.torenLevel ?? (torenTiles.length > 0 ? 60 : 0),
   };
 }

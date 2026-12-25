@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { soundEngine } from "@/game/audio/soundEngine";
 import { formatRp } from "@/game/data/catalog";
 import { createInitialGameState } from "@/game/data/worldInit";
 import { renderGameCanvas, TILE_SIZE } from "@/game/engine/renderer";
@@ -9,6 +10,8 @@ import {
   applyToolAtTile,
   claimTaskReward,
   evaluateTasks,
+  fulfillBuyerOrder,
+  payPlnBill,
   purchaseEastLandDeed,
   resetBreaker,
   stepSimulation,
@@ -33,6 +36,7 @@ export function GameShell() {
   const paintingRef = useRef(false);
   const [, setVersion] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
+  const [muted, setMuted] = useState(false);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -41,7 +45,6 @@ export function GameShell() {
     }, 3000);
   }, []);
 
-  // Initialize state once on client
   if (!stateRef.current) {
     const initial = createInitialGameState();
     recomputeUtilities(initial, false);
@@ -53,8 +56,8 @@ export function GameShell() {
     setVersion((v) => v + 1);
   }, []);
 
-  // Load saved game from localStorage on mount
   useEffect(() => {
+    setMuted(soundEngine.isMuted());
     const saved = loadFromLocalStorage();
     if (saved) {
       recomputeUtilities(saved, true);
@@ -64,7 +67,6 @@ export function GameShell() {
     }
   }, [syncUi, showToast]);
 
-  // Main animation & simulation loop
   useEffect(() => {
     let rafId = 0;
     let lastTime = performance.now();
@@ -115,6 +117,7 @@ export function GameShell() {
   const handleApplyAt = (tx: number, ty: number) => {
     const state = stateRef.current;
     if (!state) return;
+    soundEngine.unlock();
     const res = applyToolAtTile(state, tx, ty, state.selectedTool);
     if (res.msg) showToast(res.msg);
     syncUi();
@@ -123,18 +126,29 @@ export function GameShell() {
   const state = stateRef.current!;
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-hud-bg text-hud-text overflow-hidden select-none">
+    <div
+      className="h-screen w-screen flex flex-col bg-hud-bg text-hud-text overflow-hidden select-none"
+      onPointerDown={() => soundEngine.unlock()}
+    >
       <TopHud
         state={state}
+        muted={muted}
+        onToggleMute={() => {
+          const next = soundEngine.toggleMute();
+          setMuted(next);
+        }}
         onSetSpeed={(s) => {
+          soundEngine.playClick();
           state.speed = s;
           syncUi();
         }}
         onSetOverlay={(o: OverlayMode) => {
+          soundEngine.playClick();
           state.overlay = o;
           syncUi();
         }}
         onToggleRoofs={() => {
+          soundEngine.playClick();
           state.showRoofs = !state.showRoofs;
           syncUi();
         }}
@@ -145,6 +159,7 @@ export function GameShell() {
         }}
         onSave={() => {
           const ok = saveToLocalStorage(state);
+          soundEngine.playClick();
           showToast(ok ? "Permainan tersimpan di browser." : "Gagal menyimpan.");
         }}
         onExport={() => {
@@ -165,7 +180,6 @@ export function GameShell() {
         }}
       />
 
-      {/* Main Split Area: Canvas + Right Sidebar */}
       <div className="flex-1 flex min-h-0 overflow-hidden relative">
         <main className="flex-1 bg-[#181c20] overflow-auto flex items-center justify-center p-2 relative">
           <canvas
@@ -185,6 +199,7 @@ export function GameShell() {
                   state.selectedTool === "floor_semen" ||
                   state.selectedTool === "floor_keramik" ||
                   state.selectedTool === "floor_foundation" ||
+                  state.selectedTool === "garden_soil" ||
                   state.selectedTool === "demolish")
               ) {
                 handleApplyAt(coords.x, coords.y);
@@ -205,7 +220,6 @@ export function GameShell() {
             }}
           />
 
-          {/* Subtle floating toast */}
           {toast && (
             <div className="absolute top-4 left-1/2 -translate-x-1/2 px-3 py-1.5 bg-hud-panel border border-hud-accent text-xs font-mono text-hud-text rounded shadow-lg pointer-events-none z-20">
               {toast}
@@ -222,12 +236,25 @@ export function GameShell() {
               syncUi();
             }
           }}
+          onPayBill={(billId) => {
+            const res = payPlnBill(state, billId);
+            showToast(res.msg);
+            if (res.ok) saveToLocalStorage(state);
+            syncUi();
+          }}
+          onFulfillOrder={(orderId) => {
+            const res = fulfillBuyerOrder(state, orderId);
+            showToast(res.msg);
+            if (res.ok) saveToLocalStorage(state);
+            syncUi();
+          }}
         />
       </div>
 
       <BuildDock
         state={state}
         onSelectCategory={(cat: BuildCategory) => {
+          soundEngine.playClick();
           state.activeCategory = cat;
           if (cat === "electrical") state.overlay = "electrical";
           else if (cat === "plumbing") state.overlay = "plumbing";
@@ -235,6 +262,7 @@ export function GameShell() {
           syncUi();
         }}
         onSelectTool={(tool: ToolId) => {
+          soundEngine.playClick();
           state.selectedTool = tool;
           syncUi();
         }}
@@ -246,7 +274,6 @@ export function GameShell() {
         }}
       />
 
-      {/* Work Shift Minigame Modal */}
       <PostalMinigame
         prompt={state.shiftPrompt}
         onStartManual={() => {
