@@ -268,6 +268,61 @@ export const CATALOG: CatalogItem[] = [
     cost: CROP_INFO.singkong.seedCost,
   },
 
+  // Logistics & Construction Storage (Phase 3)
+  {
+    id: "log_gudang",
+    name: "Gudang Material Luar",
+    shortDesc: "Gudang beratap pelindung semen dari hujan",
+    category: "logistics",
+    cost: 160000,
+  },
+  {
+    id: "log_tarp",
+    name: "Terpal Penyimpanan",
+    shortDesc: "Area bongkar sementara (rawan hujan)",
+    category: "logistics",
+    cost: 25000,
+  },
+
+  // DIY Solar & Cold Storage (Phase 3)
+  {
+    id: "solar_panel",
+    name: "Panel Surya 150 Wp",
+    shortDesc: "Menghasilkan listrik siang hari (PLTS)",
+    category: "solar",
+    cost: 420000,
+  },
+  {
+    id: "solar_battery",
+    name: "Bank Aki / Baterai",
+    shortDesc: "Menyimpan surplus daya 600 Wh untuk malam",
+    category: "solar",
+    cost: 290000,
+  },
+  {
+    id: "solar_inverter",
+    name: "Kotak Sakelar & Inverter",
+    shortDesc: "Klik untuk kontrol PLN/PLTS & 3 jalur",
+    category: "solar",
+    cost: 240000,
+  },
+  {
+    id: "therm_ac",
+    name: "Unit AC Split 2005",
+    shortDesc: "Mendinginkan ruangan (320 W, butuh listrik)",
+    category: "solar",
+    cost: 680000,
+    wattage: 320,
+    requiresPower: true,
+  },
+  {
+    id: "therm_rack",
+    name: "Rak Penyimpanan Dingin",
+    shortDesc: "Jaga kesegaran sayur di ruang ber-AC",
+    category: "solar",
+    cost: 110000,
+  },
+
   // Furniture & Appliances
   {
     id: "furn_bed",
@@ -356,6 +411,7 @@ export const ITEM_WATTAGE: Partial<Record<ItemId, number>> = {
   crt_tv: 90,
   radio_portable: 15,
   mini_fridge: 110,
+  ac_unit: 320,
 };
 
 export const ITEM_LABELS: Record<ItemId, string> = {
@@ -367,6 +423,13 @@ export const ITEM_LABELS: Record<ItemId, string> = {
   wall_switch: "Saklar",
   light_bulb: "Lampu",
   power_outlet: "Stop Kontak",
+  panel_surya: "Panel Surya 150Wp",
+  bank_aki: "Bank Aki 600Wh",
+  inverter_box: "Kotak Sakelar PLTS",
+  ac_unit: "Unit AC Split",
+  rak_simpan: "Rak Penyimpanan",
+  gudang_material: "Gudang Material",
+  tarp_storage: "Terpal Material",
   water_well: "Sumur Gali",
   water_pump: "Pompa Air",
   toren_air: "Toren Air",
@@ -395,6 +458,13 @@ export function toolToItemId(tool: ToolId): ItemId | null {
     case "elec_switch": return "wall_switch";
     case "elec_bulb": return "light_bulb";
     case "elec_outlet": return "power_outlet";
+    case "log_gudang": return "gudang_material";
+    case "log_tarp": return "tarp_storage";
+    case "solar_panel": return "panel_surya";
+    case "solar_battery": return "bank_aki";
+    case "solar_inverter": return "inverter_box";
+    case "therm_ac": return "ac_unit";
+    case "therm_rack": return "rak_simpan";
     case "plumb_well": return "water_well";
     case "plumb_pump": return "water_pump";
     case "plumb_toren": return "toren_air";

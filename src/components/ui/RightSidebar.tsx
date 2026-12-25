@@ -309,18 +309,38 @@ export function RightSidebar({
                 <Sprout className="w-3.5 h-3.5 text-hud-ok" />
                 Pantry / Hasil Panen
               </h4>
-              {cropKeys.map((k) => (
-                <div key={k} className="flex justify-between">
-                  <span className="text-hud-muted">{CROP_INFO[k].name}:</span>
-                  <span className="text-hud-text font-bold">{state.pantry[k] ?? 0} ikat/kg</span>
-                </div>
-              ))}
+              {cropKeys.map((k) => {
+                const count = state.pantry[k] ?? 0;
+                const fresh = Math.round(state.pantryFreshness[k] ?? 100);
+                return (
+                  <div key={k} className="flex justify-between">
+                    <span className="text-hud-muted">{CROP_INFO[k].name}:</span>
+                    <span className="text-hud-text font-bold">
+                      {count} ({fresh}%)
+                    </span>
+                  </div>
+                );
+              })}
             </div>
 
             <div className="p-3 bg-hud-bg border border-hud-border rounded space-y-1.5 text-[11px] font-mono">
               <h4 className="uppercase text-hud-muted font-bold mb-1">
-                Diagnostik Rumah
+                Diagnostik Rumah &amp; Suhu
               </h4>
+              <div className="flex justify-between">
+                <span className="text-hud-muted">Suhu Luar Kampung:</span>
+                <span>{state.outdoorTempC.toFixed(1)}°C</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-hud-muted">Antrean Cetak Biru:</span>
+                <span>{state.blueprints.length} proyek</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-hud-muted">Tukang Harian:</span>
+                <span className={state.builderNpc.hired ? "text-hud-ok" : "text-hud-muted"}>
+                  {state.builderNpc.hired ? state.builderNpc.activityLabel : "Tidak disewa"}
+                </span>
+              </div>
               <div className="flex justify-between">
                 <span className="text-hud-muted">Meteran &amp; MCB:</span>
                 <span

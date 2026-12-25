@@ -3,6 +3,18 @@ import { CATALOG_MAP, CROP_INFO, formatRp, toolToCropType, toolToItemId } from "
 import { generateBuyerOrder } from "../data/tasks";
 import { EAST_PLOT } from "../data/worldInit";
 import { stepDotAI } from "../systems/dotAI";
+import {
+  createBlueprint,
+  getBlueprintMaterials,
+  stepBuilderNpc,
+  stepPickupTruck,
+  stepRainCementDamage,
+} from "../systems/logistics";
+import {
+  stepFoodFreshness,
+  stepRoomThermodynamics,
+  stepSolarGrid,
+} from "../systems/solarAndThermal";
 import { recomputeUtilities } from "../systems/utilities";
 import { GameState, ToolId, WeatherType } from "../types";
 
@@ -141,6 +153,15 @@ export function evaluateTasks(state: GameState): void {
       case "task_buy_east_plot":
         done = state.landEastOwned;
         break;
+      case "task_solar_plts":
+        done =
+          state.solar.panelCount >= 1 &&
+          state.solar.batteryCount >= 1 &&
+          state.solar.hasInverter;
+        break;
+      case "task_cold_storage":
+        done = state.rooms.some((r) => r.hasAc && r.hasRack);
+        break;
     }
     if (done) {
       task.completed = true;
@@ -231,8 +252,13 @@ export function applyToolAtTile(
   }
   const tile = state.tiles[ty][tx];
 
-  // Select tool toggles switches, resets MCB, or harvests ripe crop manually
+  // Select tool toggles switches, opens PLTS switch box, resets MCB, or harvests ripe crop manually
   if (tool === "select") {
+    if (tile.item === "inverter_box") {
+      state.solar.switchBoxOpen = true;
+      soundEngine.playClick();
+      return { ok: true };
+    }
     if (tile.crop && tile.crop.stage === "siap_panen") {
       const type = tile.crop.type;
       state.pantry[type] = (state.pantry[type] ?? 0) + 1;
@@ -354,6 +380,12 @@ export function applyToolAtTile(
 
   if (state.money < catalogItem.cost) {
     return { ok: false, msg: `Rupiah tidak cukup (${formatRp(catalogItem.cost)}).` };
+  }
+
+  // Create timed construction blueprint for heavy/structural tools
+  const bpMat = getBlueprintMaterials(tool);
+  if (bpMat) {
+    return createBlueprint(state, tx, ty, tool, bpMat);
   }
 
   switch (tool) {
@@ -521,12 +553,14 @@ export function stepSimulation(state: GameState, realDeltaSec: number): void {
 
   const speedMult = state.speed === 1 ? 4 : state.speed === 2 ? 12 : 30;
   const deltaMinutes = Math.min(realDeltaSec, 0.1) * speedMult;
+  const deltaHours = deltaMinutes / 60;
 
   state.minuteOfDay += deltaMinutes;
 
-  // Accumulate Watt-hour usage when power is active
-  if (!state.electrical.mcbTripped && !state.plnDisconnected && state.electrical.loadWatt > 0) {
-    state.whAccumulated += state.electrical.loadWatt * (deltaMinutes / 60);
+  // Step DIY Solar grid & only bill PLN for net grid deficit Wh
+  const { plnDrawWh } = stepSolarGrid(state, deltaHours);
+  if (plnDrawWh > 0) {
+    state.whAccumulated += plnDrawWh;
   }
 
   // Day rollover
@@ -537,6 +571,23 @@ export function stepSimulation(state: GameState, realDeltaSec: number): void {
     state.dailyIncome = 0;
     state.dailyExpense = 0;
 
+    // Daily village builder wage if hired
+    if (state.builderNpc.hired) {
+      if (state.money >= state.builderNpc.dailyWage) {
+        state.money -= state.builderNpc.dailyWage;
+        state.dailyExpense += state.builderNpc.dailyWage;
+      } else {
+        state.builderNpc.hired = false;
+        addInboxMessage(
+          state,
+          "Tukang Harian Desa",
+          "Kontrak Tukang Dihentikan Sementara",
+          "Saldo tidak cukup untuk upah harian tukang. Anda bisa menyewa kembali lewat Toko Bangunan 2005.",
+          "note"
+        );
+      }
+    }
+
     // Periodic 2005 narrative events every 4 days
     if (state.dayCount - state.lastNarrativeEventDay >= 4) {
       state.lastNarrativeEventDay = state.dayCount;
@@ -546,32 +597,47 @@ export function stepSimulation(state: GameState, realDeltaSec: number): void {
     // Monthly itemized 2005 PLN Electricity Bill (every 30 in-game days)
     if (state.dayCount - state.lastBillDay >= 30) {
       state.lastBillDay = state.dayCount;
-      const kwh = Math.max(8, Math.round(state.whAccumulated / 1000));
-      const tariffBase = state.electrical.mcbCapacity >= 900 ? 22000 : 12000;
-      const usageCost = kwh * 550; // Realistic 2005 Rp/kWh
+      const kwh = Math.max(0, Math.round(state.whAccumulated / 1000));
+      const tariffBase =
+        state.solar.mode === "plts" && state.solar.panelCount > 0
+          ? 0
+          : state.electrical.mcbCapacity >= 900
+          ? 22000
+          : 12000;
+      const usageCost = kwh * 550;
       const totalAmount = tariffBase + usageCost;
-      const billId = `pln_bill_${state.dayCount}`;
-      state.plnBills.unshift({
-        id: billId,
-        periodLabel: `Bulan ke-${Math.ceil(state.dayCount / 30)}`,
-        issuedDay: state.dayCount,
-        dueDay: state.dayCount + 7,
-        kwhUsed: kwh,
-        tariffBase,
-        usageCost,
-        totalAmount,
-        paid: false,
-        overdueNotified: false,
-      });
       state.whAccumulated = 0;
-      addInboxMessage(
-        state,
-        "PLN Ranting Kecamatan",
-        `Tagihan Listrik PLN 2005 (${formatRp(totalAmount)})`,
-        `Pemakaian: ${kwh} kWh × Rp 550 = ${formatRp(usageCost)} + Abodemen ${formatRp(tariffBase)}. Jatuh tempo hari ke-${state.dayCount + 7}.`,
-        "bill",
-        { billId }
-      );
+      if (totalAmount > 0) {
+        const billId = `pln_bill_${state.dayCount}`;
+        state.plnBills.unshift({
+          id: billId,
+          periodLabel: `Bulan ke-${Math.ceil(state.dayCount / 30)}`,
+          issuedDay: state.dayCount,
+          dueDay: state.dayCount + 7,
+          kwhUsed: kwh,
+          tariffBase,
+          usageCost,
+          totalAmount,
+          paid: false,
+          overdueNotified: false,
+        });
+        addInboxMessage(
+          state,
+          "PLN Ranting Kecamatan",
+          `Tagihan Listrik PLN 2005 (${formatRp(totalAmount)})`,
+          `Pemakaian: ${kwh} kWh × Rp 550 = ${formatRp(usageCost)} + Abodemen ${formatRp(tariffBase)}. Jatuh tempo hari ke-${state.dayCount + 7}.`,
+          "bill",
+          { billId }
+        );
+      } else {
+        addInboxMessage(
+          state,
+          "PLN Ranting Kecamatan",
+          "Tagihan PLN Bulan Ini: Rp 0 (Mandiri PLTS)",
+          "Selamat! Sistem PLTS rakitan mandiri Anda menutupi seluruh kebutuhan listrik bulan ini.",
+          "event"
+        );
+      }
     }
 
     // Check overdue PLN bills
@@ -594,11 +660,15 @@ export function stepSimulation(state: GameState, realDeltaSec: number): void {
     }
   }
 
-  // Step weather, crops, and DOT AI
+  // Step weather, crops, logistics, room thermodynamics, food freshness, builder NPC, DOT AI
   stepWeatherAndCrops(state, deltaMinutes);
+  stepPickupTruck(state, realDeltaSec);
+  stepRainCementDamage(state, deltaHours);
+  stepRoomThermodynamics(state, deltaHours);
+  stepFoodFreshness(state, deltaHours);
+  stepBuilderNpc(state, deltaMinutes, realDeltaSec);
   stepDotAI(state, deltaMinutes);
 
-  // Ambient sound pulse (rain / night crickets)
   const hr = state.minuteOfDay / 60;
   const isNight = hr >= 19 || hr < 5;
   if (state.weather === "hujan" || isNight) {

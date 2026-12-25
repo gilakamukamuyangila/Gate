@@ -30,6 +30,8 @@ interface TopHudProps {
   onSetOverlay: (o: OverlayMode) => void;
   onToggleRoofs: () => void;
   onResetBreaker: () => void;
+  onOpenMaterialShop: () => void;
+  onOpenSwitchBox: () => void;
   onSave: () => void;
   onExport: () => void;
   onImport: (file: File) => void;
@@ -43,6 +45,8 @@ export function TopHud({
   onSetOverlay,
   onToggleRoofs,
   onResetBreaker,
+  onOpenMaterialShop,
+  onOpenSwitchBox,
   onSave,
   onExport,
   onImport,
@@ -208,7 +212,33 @@ export function TopHud({
             <Droplets className="w-3 h-3" />
             Air
           </button>
+          <button
+            onClick={() => onSetOverlay("thermal")}
+            className={`px-2 py-1 flex items-center gap-1 ${
+              state.overlay === "thermal"
+                ? "bg-orange-500/20 text-orange-300 font-semibold"
+                : "text-hud-muted hover:text-hud-text"
+            }`}
+          >
+            Suhu
+          </button>
         </div>
+
+        <button
+          onClick={onOpenMaterialShop}
+          title="Toko Bangunan 2005 & Tukang Harian"
+          className="px-2 py-1 bg-hud-bg border border-hud-border rounded text-hud-accent hover:bg-hud-panelAlt font-mono text-[11px]"
+        >
+          Toko
+        </button>
+
+        <button
+          onClick={onOpenSwitchBox}
+          title="Kotak Sakelar & Inverter PLTS"
+          className="px-2 py-1 bg-hud-bg border border-hud-border rounded text-hud-elec hover:bg-hud-panelAlt font-mono text-[11px]"
+        >
+          PLTS {state.solar.batteryPct}%
+        </button>
 
         <button
           onClick={onToggleRoofs}

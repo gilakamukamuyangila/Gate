@@ -34,11 +34,13 @@ export type BuildCategory =
   | "structure"
   | "electrical"
   | "plumbing"
-  | "furniture"
   | "gardening"
+  | "furniture"
+  | "logistics"
+  | "solar"
   | "deeds";
 
-export type OverlayMode = "normal" | "electrical" | "plumbing";
+export type OverlayMode = "normal" | "electrical" | "plumbing" | "thermal";
 
 export type WeatherType = "cerah" | "mendung" | "hujan";
 
@@ -48,12 +50,88 @@ export type CropStage = "benih" | "tumbuh" | "siap_panen";
 
 export interface CropState {
   type: CropType;
-  progress: number; // 0..100
-  moisture: number; // 0..100
+  progress: number;
+  moisture: number;
   stage: CropStage;
 }
 
 export type PantryInventory = Record<CropType, number>;
+export type PantryFreshness = Record<CropType, number>; // 0..100
+
+export type MaterialType = "semen" | "pasir" | "bata_merah" | "kabel";
+export type MaterialStock = Record<MaterialType, number>;
+
+export interface ConstructionBlueprint {
+  id: string;
+  x: number;
+  y: number;
+  tool: ToolId;
+  label: string;
+  requiredMaterials: MaterialStock;
+  progress: number; // 0..100
+  durationSec: number;
+}
+
+export interface DeliveryTruckState {
+  active: boolean;
+  phase: "arriving" | "unloading" | "leaving";
+  x: number;
+  y: number;
+  cargo: MaterialStock;
+  unloadTimer: number;
+}
+
+export interface BuilderNpcState {
+  hired: boolean;
+  dailyWage: number;
+  active: boolean;
+  x: number;
+  y: number;
+  path: Array<{ x: number; y: number }>;
+  activityLabel: string;
+  targetBlueprintId: string | null;
+}
+
+export type PowerSourceMode = "pln" | "plts" | "hybrid";
+export type CircuitZoneId = "rumah" | "pendingin" | "pompa";
+
+export interface SolarGridState {
+  mode: PowerSourceMode;
+  panelCount: number;
+  batteryCount: number;
+  hasInverter: boolean;
+  batteryWh: number;
+  batteryCapWh: number;
+  batteryPct: number;
+  solarOutputW: number;
+  houseLoadW: number;
+  acSpikeW: number;
+  acSpikeTimer: number;
+  netFlowW: number;
+  circuits: Record<CircuitZoneId, boolean>;
+  lowBatteryCutoffPct: number;
+  autoShedActive: boolean;
+  switchBoxOpen: boolean;
+}
+
+export interface RoomInfo {
+  id: number;
+  tiles: Array<{ x: number; y: number }>;
+  tempC: number;
+  targetTempC: number;
+  insulation: number; // 0.25..0.9
+  hasAc: boolean;
+  acPowered: boolean;
+  hasStove: boolean;
+  hasRack: boolean;
+}
+
+export interface DoorPuff {
+  x: number;
+  y: number;
+  age: number;
+  maxAge: number;
+}
 
 export interface BuyerOrder {
   id: string;
@@ -88,6 +166,15 @@ export type ItemId =
   | "wall_switch"
   | "light_bulb"
   | "power_outlet"
+  // Solar & Thermal (Phase 3)
+  | "panel_surya"
+  | "bank_aki"
+  | "inverter_box"
+  | "ac_unit"
+  | "rak_simpan"
+  // Logistics (Phase 3)
+  | "gudang_material"
+  | "tarp_storage"
   // Plumbing & Irrigation
   | "water_well"
   | "water_pump"
@@ -140,6 +227,13 @@ export type ToolId =
   | "crop_cabai"
   | "crop_tomat"
   | "crop_singkong"
+  | "log_gudang"
+  | "log_tarp"
+  | "solar_panel"
+  | "solar_battery"
+  | "solar_inverter"
+  | "therm_ac"
+  | "therm_rack"
   | "furn_bed"
   | "furn_bak_mandi"
   | "furn_toilet"
@@ -179,7 +273,7 @@ export interface Tile {
   hasWastePipe: boolean;
   item: ItemId | null;
   crop?: CropState | null;
-  // Computed utility states
+  // Computed utility & thermal states
   powered: boolean;
   hasWater: boolean;
   waterPressure: "ok" | "low" | "none";
@@ -187,11 +281,13 @@ export interface Tile {
   drainToDitch: boolean;
   switchOn: boolean;
   irrigated?: boolean;
+  roomTempC?: number;
+  roomId?: number;
   neighborRoofColor?: string;
 }
 
 export interface DotNeeds {
-  hunger: number; // 0..100
+  hunger: number;
   energy: number;
   hygiene: number;
   bladder: number;
@@ -210,6 +306,8 @@ export type DotActivity =
   | "listening_radio"
   | "watering_crop"
   | "harvesting_crop"
+  | "hauling_material"
+  | "building_blueprint"
   | "commuting_to_work"
   | "working"
   | "commuting_home";
@@ -222,15 +320,15 @@ export interface DotState {
   path: Array<{ x: number; y: number }>;
   activity: DotActivity;
   activityLabel: string;
-  activityTimer: number; // game minutes remaining
+  activityTimer: number;
   targetItem: ItemId | null;
   targetCropPos?: { x: number; y: number } | null;
+  targetBlueprintId?: string | null;
   needs: DotNeeds;
   thought: string;
   thoughtType: "ok" | "warn" | "danger";
   atWork: boolean;
   workedToday: boolean;
-  // Motorbike commute visual
   bikeVisible: boolean;
   bikeX: number;
   bikeY: number;
@@ -258,7 +356,7 @@ export interface PlumbingStats {
   connectedFixtures: number;
   drainedFixtures: number;
   dischargesToDitch: boolean;
-  torenLevel: number; // 0..100
+  torenLevel: number;
 }
 
 export interface GameTask {
@@ -269,7 +367,7 @@ export interface GameTask {
   completed: boolean;
   claimed: boolean;
   order: number;
-  category: "renovasi" | "utilitas" | "kerja" | "properti" | "kebun";
+  category: "renovasi" | "utilitas" | "kerja" | "properti" | "kebun" | "plts";
   progressText?: string;
 }
 
@@ -322,8 +420,8 @@ export interface GameState {
   tiles: Tile[][];
   dot: DotState;
   money: number;
-  dayCount: number; // 1 = Senin, 14 Maret 2005
-  minuteOfDay: number; // 0..1439
+  dayCount: number;
+  minuteOfDay: number;
   speed: 0 | 1 | 2 | 3;
   dailyIncome: number;
   dailyExpense: number;
@@ -341,7 +439,7 @@ export interface GameState {
   pendingBill: number;
   saveStatus: string;
   tickCount: number;
-  // Phase 2 properties (all optional-safe via save migration)
+  // Phase 2 properties
   weather: WeatherType;
   weatherTimerMin: number;
   pantry: PantryInventory;
@@ -351,4 +449,17 @@ export interface GameState {
   plnDisconnected: boolean;
   lastNarrativeEventDay: number;
   cropsHarvestedTotal: number;
+  // Phase 3 properties
+  materialsWarehouse: MaterialStock;
+  materialsOutdoor: MaterialStock;
+  semenMembatu: number;
+  deliveryTruck: DeliveryTruckState;
+  blueprints: ConstructionBlueprint[];
+  builderNpc: BuilderNpcState;
+  solar: SolarGridState;
+  rooms: RoomInfo[];
+  outdoorTempC: number;
+  doorPuffs: DoorPuff[];
+  pantryFreshness: PantryFreshness;
+  materialShopOpen: boolean;
 }

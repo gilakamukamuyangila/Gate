@@ -91,6 +91,28 @@ export function createInitialTasks(): GameTask[] {
       order: 8,
       category: "properti",
     },
+    {
+      id: "task_solar_plts",
+      title: "Bangun PLTS Rakitan Mandiri",
+      description:
+        "Pasang minimal 1 Panel Surya, 1 Bank Aki, dan 1 Kotak Sakelar & Inverter PLTS untuk menghemat tagihan PLN.",
+      reward: 220000,
+      completed: false,
+      claimed: false,
+      order: 9,
+      category: "plts",
+    },
+    {
+      id: "task_cold_storage",
+      title: "Gudang Pendingin & AC",
+      description:
+        "Pasang Unit AC dan Rak Penyimpanan di ruangan tertutup agar kesegaran hasil panen bertahan lama.",
+      reward: 250000,
+      completed: false,
+      claimed: false,
+      order: 10,
+      category: "plts",
+    },
   ];
 }
 

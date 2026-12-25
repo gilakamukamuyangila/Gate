@@ -8,7 +8,9 @@ import {
   MousePointerClick,
   Sofa,
   Sprout,
+  Sun,
   Trash2,
+  Warehouse,
   Zap,
 } from "lucide-react";
 import { CATALOG, formatRp } from "@/game/data/catalog";
@@ -30,6 +32,8 @@ const CATEGORIES: Array<{
   { id: "electrical", label: "Electrical", icon: Zap },
   { id: "plumbing", label: "Plumbing", icon: Droplets },
   { id: "gardening", label: "Kebun & Irigasi", icon: Sprout },
+  { id: "logistics", label: "Logistik", icon: Warehouse },
+  { id: "solar", label: "PLTS & AC", icon: Sun },
   { id: "furniture", label: "Furniture", icon: Sofa },
   { id: "deeds", label: "Land Deeds", icon: FileBadge },
 ];

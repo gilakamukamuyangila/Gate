@@ -16,6 +16,7 @@ import {
   resetBreaker,
   stepSimulation,
 } from "@/game/engine/simulation";
+import { orderMaterials } from "@/game/systems/logistics";
 import {
   exportSaveJson,
   importSaveJson,
@@ -26,7 +27,9 @@ import { recomputeUtilities } from "@/game/systems/utilities";
 import { BuildCategory, GameState, OverlayMode, ToolId } from "@/game/types";
 import { PostalMinigame } from "../minigame/PostalMinigame";
 import { BuildDock } from "./BuildDock";
+import { MaterialShopModal } from "./MaterialShopModal";
 import { RightSidebar } from "./RightSidebar";
+import { SwitchBoxModal } from "./SwitchBoxModal";
 import { TopHud } from "./TopHud";
 
 export function GameShell() {
@@ -155,6 +158,16 @@ export function GameShell() {
         onResetBreaker={() => {
           const res = resetBreaker(state);
           showToast(res.msg);
+          syncUi();
+        }}
+        onOpenMaterialShop={() => {
+          soundEngine.playClick();
+          state.materialShopOpen = true;
+          syncUi();
+        }}
+        onOpenSwitchBox={() => {
+          soundEngine.playClick();
+          state.solar.switchBoxOpen = true;
           syncUi();
         }}
         onSave={() => {
@@ -314,6 +327,58 @@ export function GameShell() {
           evaluateTasks(state);
           saveToLocalStorage(state);
           showToast(`Shift selesai! Total: ${formatRp(total)}`);
+          syncUi();
+        }}
+      />
+
+      <MaterialShopModal
+        open={state.materialShopOpen}
+        state={state}
+        onClose={() => {
+          state.materialShopOpen = false;
+          syncUi();
+        }}
+        onOrder={(basket) => {
+          const res = orderMaterials(state, basket);
+          showToast(res.msg);
+          if (res.ok) {
+            state.materialShopOpen = false;
+            saveToLocalStorage(state);
+          }
+          syncUi();
+        }}
+        onToggleBuilder={() => {
+          state.builderNpc.hired = !state.builderNpc.hired;
+          soundEngine.playClick();
+          showToast(
+            state.builderNpc.hired
+              ? "Tukang harian disewa (aktif 08:00–16:00)."
+              : "Kontrak tukang harian dihentikan."
+          );
+          saveToLocalStorage(state);
+          syncUi();
+        }}
+      />
+
+      <SwitchBoxModal
+        state={state}
+        onClose={() => {
+          state.solar.switchBoxOpen = false;
+          syncUi();
+        }}
+        onSetMode={(mode) => {
+          soundEngine.playClick();
+          state.solar.mode = mode;
+          syncUi();
+        }}
+        onToggleCircuit={(zone) => {
+          soundEngine.playClick();
+          state.solar.circuits[zone] = !state.solar.circuits[zone];
+          recomputeUtilities(state, true);
+          syncUi();
+        }}
+        onSetCutoff={(pct) => {
+          state.solar.lowBatteryCutoffPct = pct;
           syncUi();
         }}
       />

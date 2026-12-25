@@ -5,16 +5,11 @@ const MUTE_KEY = "kampung_2005_muted";
 
 export function migrateGameState(raw: Partial<GameState>): GameState {
   const state = raw as GameState;
-  // Phase 2 safe backward-compatible defaults
+  // Phase 2 defaults
   if (!state.weather) state.weather = "cerah";
   if (typeof state.weatherTimerMin !== "number") state.weatherTimerMin = 360;
   if (!state.pantry) {
-    state.pantry = {
-      kangkung: 0,
-      cabai_rawit: 0,
-      tomat: 0,
-      singkong: 0,
-    };
+    state.pantry = { kangkung: 0, cabai_rawit: 0, tomat: 0, singkong: 0 };
   }
   if (!Array.isArray(state.buyerOrders)) state.buyerOrders = [];
   if (!Array.isArray(state.plnBills)) state.plnBills = [];
@@ -28,20 +23,112 @@ export function migrateGameState(raw: Partial<GameState>): GameState {
   if (state.dot && state.dot.targetCropPos === undefined) {
     state.dot.targetCropPos = null;
   }
-  // Ensure Phase 2 garden task exists if migrating from Phase 1 save
-  if (Array.isArray(state.tasks) && !state.tasks.some((t) => t.id === "task_first_harvest")) {
-    state.tasks.push({
-      id: "task_first_harvest",
-      title: "Panen Pertama di Kebun",
-      description:
-        "Buat Petak Tanah Garapan di halaman, tanam bibit sayur, siram (manual atau Keran Kebun), lalu panen.",
-      reward: 95000,
-      completed: false,
-      claimed: false,
-      order: 8,
-      category: "kebun",
-    });
+
+  // Phase 3 safe defaults for Phase 1 & Phase 2 saves
+  if (!state.materialsWarehouse) {
+    state.materialsWarehouse = { semen: 6, pasir: 6, bata_merah: 8, kabel: 6 };
   }
+  if (!state.materialsOutdoor) {
+    state.materialsOutdoor = { semen: 0, pasir: 0, bata_merah: 0, kabel: 0 };
+  }
+  if (typeof state.semenMembatu !== "number") state.semenMembatu = 0;
+  if (!state.deliveryTruck) {
+    state.deliveryTruck = {
+      active: false,
+      phase: "arriving",
+      x: -4,
+      y: 21.4,
+      cargo: { semen: 0, pasir: 0, bata_merah: 0, kabel: 0 },
+      unloadTimer: 0,
+    };
+  }
+  if (!Array.isArray(state.blueprints)) state.blueprints = [];
+  if (!state.builderNpc) {
+    state.builderNpc = {
+      hired: false,
+      dailyWage: 45000,
+      active: false,
+      x: 10,
+      y: 20,
+      path: [],
+      activityLabel: "Siap disewa",
+      targetBlueprintId: null,
+    };
+  }
+  if (!state.solar) {
+    state.solar = {
+      mode: "hybrid",
+      panelCount: 0,
+      batteryCount: 0,
+      hasInverter: false,
+      batteryWh: 0,
+      batteryCapWh: 0,
+      batteryPct: 0,
+      solarOutputW: 0,
+      houseLoadW: 0,
+      acSpikeW: 0,
+      acSpikeTimer: 0,
+      netFlowW: 0,
+      circuits: { rumah: true, pendingin: true, pompa: true },
+      lowBatteryCutoffPct: 20,
+      autoShedActive: false,
+      switchBoxOpen: false,
+    };
+  }
+  if (!Array.isArray(state.rooms)) state.rooms = [];
+  if (typeof state.outdoorTempC !== "number") state.outdoorTempC = 29;
+  if (!Array.isArray(state.doorPuffs)) state.doorPuffs = [];
+  if (!state.pantryFreshness) {
+    state.pantryFreshness = { kangkung: 95, cabai_rawit: 95, tomat: 95, singkong: 98 };
+  }
+  if (typeof state.materialShopOpen !== "boolean") state.materialShopOpen = false;
+  if (state.dot && state.dot.targetBlueprintId === undefined) {
+    state.dot.targetBlueprintId = null;
+  }
+
+  // Ensure Phase 2 & 3 tasks exist
+  if (Array.isArray(state.tasks)) {
+    if (!state.tasks.some((t) => t.id === "task_first_harvest")) {
+      state.tasks.push({
+        id: "task_first_harvest",
+        title: "Panen Pertama di Kebun",
+        description:
+          "Buat Petak Tanah Garapan di halaman, tanam bibit sayur, siram (manual atau Keran Kebun), lalu panen.",
+        reward: 95000,
+        completed: false,
+        claimed: false,
+        order: 8,
+        category: "kebun",
+      });
+    }
+    if (!state.tasks.some((t) => t.id === "task_solar_plts")) {
+      state.tasks.push({
+        id: "task_solar_plts",
+        title: "Bangun PLTS Rakitan Mandiri",
+        description:
+          "Pasang minimal 1 Panel Surya, 1 Bank Aki, dan 1 Kotak Sakelar & Inverter PLTS untuk hemat tagihan PLN.",
+        reward: 220000,
+        completed: false,
+        claimed: false,
+        order: 9,
+        category: "plts",
+      });
+    }
+    if (!state.tasks.some((t) => t.id === "task_cold_storage")) {
+      state.tasks.push({
+        id: "task_cold_storage",
+        title: "Gudang Pendingin & AC",
+        description:
+          "Pasang Unit AC dan Rak Penyimpanan di ruangan tertutup agar kesegaran hasil panen bertahan lama.",
+        reward: 250000,
+        completed: false,
+        claimed: false,
+        order: 10,
+        category: "plts",
+      });
+    }
+  }
+
   return state;
 }
 

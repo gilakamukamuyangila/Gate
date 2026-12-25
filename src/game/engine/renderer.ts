@@ -176,6 +176,72 @@ function drawItemIcon(
       ctx.fillRect(px + 10, py + 3, 12, 4);
       ctx.fillRect(px + 10, py + s - 7, 12, 4);
       break;
+    case "panel_surya":
+      ctx.fillStyle = "#1e3a8a";
+      ctx.fillRect(px + 3, py + 5, s - 6, s - 10);
+      ctx.strokeStyle = "#93c5fd";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(px + 3, py + 5, s - 6, s - 10);
+      ctx.beginPath();
+      ctx.moveTo(px + 12, py + 5);
+      ctx.lineTo(px + 12, py + s - 5);
+      ctx.moveTo(px + 20, py + 5);
+      ctx.lineTo(px + 20, py + s - 5);
+      ctx.moveTo(px + 3, py + s / 2);
+      ctx.lineTo(px + s - 3, py + s / 2);
+      ctx.stroke();
+      break;
+    case "bank_aki":
+      ctx.fillStyle = "#1f2937";
+      ctx.fillRect(px + 5, py + 7, s - 10, s - 14);
+      ctx.fillStyle = "#22c55e";
+      ctx.fillRect(px + 8, py + 11, s - 16, 4);
+      ctx.fillStyle = "#e5e7eb";
+      ctx.font = "bold 6px monospace";
+      ctx.textAlign = "center";
+      ctx.fillText("AKI", cx, py + 23);
+      break;
+    case "inverter_box":
+      ctx.fillStyle = "#e2e8f0";
+      ctx.fillRect(px + 6, py + 4, s - 12, s - 8);
+      ctx.fillStyle = "#0f172a";
+      ctx.fillRect(px + 9, py + 7, s - 18, 7);
+      ctx.fillStyle = "#facc15";
+      ctx.font = "bold 6px monospace";
+      ctx.textAlign = "center";
+      ctx.fillText("PLTS", cx, py + 23);
+      break;
+    case "ac_unit":
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillRect(px + 3, py + 8, s - 6, 13);
+      ctx.fillStyle = tile.powered ? "#38bdf8" : "#64748b";
+      ctx.fillRect(px + 5, py + 17, s - 10, 3);
+      break;
+    case "rak_simpan":
+      ctx.fillStyle = "#475569";
+      ctx.fillRect(px + 4, py + 4, s - 8, s - 8);
+      ctx.fillStyle = "#38bdf8";
+      ctx.fillRect(px + 6, py + 8, s - 12, 3);
+      ctx.fillRect(px + 6, py + 15, s - 12, 3);
+      ctx.fillRect(px + 6, py + 22, s - 12, 3);
+      break;
+    case "gudang_material":
+      ctx.fillStyle = "#78350f";
+      ctx.fillRect(px + 2, py + 2, s - 4, s - 4);
+      ctx.fillStyle = "#d97706";
+      ctx.fillRect(px + 5, py + 5, s - 10, s - 10);
+      ctx.fillStyle = "#111827";
+      ctx.font = "bold 6px monospace";
+      ctx.textAlign = "center";
+      ctx.fillText("GDG", cx, cy + 2);
+      break;
+    case "tarp_storage":
+      ctx.fillStyle = "#1d4ed8";
+      ctx.fillRect(px + 3, py + 4, s - 6, s - 8);
+      ctx.strokeStyle = "#93c5fd";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(px + 3, py + 4, s - 6, s - 8);
+      break;
     case "for_sale_sign":
       ctx.fillStyle = "#78350f";
       ctx.fillRect(cx - 2, cy, 4, 14);
@@ -573,6 +639,114 @@ export function renderGameCanvas(
         }
       }
     }
+  }
+
+  if (state.overlay === "thermal") {
+    ctx.fillStyle = "rgba(10, 14, 22, 0.52)";
+    ctx.fillRect(0, 0, w, h);
+    for (const room of state.rooms) {
+      const color =
+        room.tempC <= 16
+          ? "rgba(56, 189, 248, 0.45)"
+          : room.tempC <= 24
+          ? "rgba(34, 197, 94, 0.36)"
+          : room.tempC <= 29
+          ? "rgba(250, 204, 21, 0.34)"
+          : "rgba(239, 68, 68, 0.42)";
+      ctx.fillStyle = color;
+      for (const rt of room.tiles) {
+        ctx.fillRect(rt.x * s, rt.y * s, s, s);
+      }
+      const center = room.tiles[Math.floor(room.tiles.length / 2)];
+      if (center) {
+        ctx.fillStyle = "#fff";
+        ctx.font = "bold 10px monospace";
+        ctx.textAlign = "center";
+        ctx.fillText(
+          `${room.tempC.toFixed(1)}°C`,
+          center.x * s + s / 2,
+          center.y * s + s / 2 + 4
+        );
+      }
+    }
+  }
+
+  // Construction Blueprints (CoC-style progress bars)
+  for (const bp of state.blueprints) {
+    const px = bp.x * s;
+    const py = bp.y * s;
+    ctx.fillStyle = "rgba(37, 99, 235, 0.35)";
+    ctx.fillRect(px + 2, py + 2, s - 4, s - 4);
+    ctx.strokeStyle = "#60a5fa";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(px + 2, py + 2, s - 4, s - 4);
+    // Progress bar
+    ctx.fillStyle = "#0f172a";
+    ctx.fillRect(px + 3, py - 7, s - 6, 5);
+    ctx.fillStyle = "#facc15";
+    ctx.fillRect(px + 3, py - 7, ((s - 6) * Math.min(100, bp.progress)) / 100, 5);
+  }
+
+  // Outdoor delivered crates indicator at front gate
+  const outdoorTotal =
+    state.materialsOutdoor.semen +
+    state.materialsOutdoor.pasir +
+    state.materialsOutdoor.bata_merah +
+    state.materialsOutdoor.kabel;
+  if (outdoorTotal > 0) {
+    ctx.fillStyle = "#92400e";
+    ctx.fillRect(15 * s + 4, 19 * s + 4, 24, 18);
+    ctx.fillStyle = "#fde68a";
+    ctx.font = "bold 8px monospace";
+    ctx.textAlign = "center";
+    ctx.fillText(`${outdoorTotal}`, 15 * s + 16, 19 * s + 16);
+  }
+
+  // Animated 2005 Pickup Truck (Mobil Pikap)
+  if (state.deliveryTruck.active) {
+    const tx = state.deliveryTruck.x * s;
+    const ty = state.deliveryTruck.y * s;
+    ctx.fillStyle = "#1d4ed8"; // Cabin
+    ctx.fillRect(tx + 12, ty - 8, 20, 18);
+    ctx.fillStyle = "#bae6fd"; // Windshield
+    ctx.fillRect(tx + 22, ty - 5, 8, 8);
+    ctx.fillStyle = "#334155"; // Open bed
+    ctx.fillRect(tx - 24, ty - 4, 36, 14);
+    ctx.fillStyle = "#b45309"; // Cargo crates
+    ctx.fillRect(tx - 20, ty - 10, 26, 8);
+    ctx.fillStyle = "#0f172a"; // Wheels
+    ctx.beginPath();
+    ctx.arc(tx - 12, ty + 12, 6, 0, Math.PI * 2);
+    ctx.arc(tx + 20, ty + 12, 6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // NPC Village Builder (Sewa Tukang Harian)
+  if (state.builderNpc.active) {
+    const bx = state.builderNpc.x * s + s / 2;
+    const by = state.builderNpc.y * s + s / 2;
+    ctx.fillStyle = "rgba(0,0,0,0.35)";
+    ctx.beginPath();
+    ctx.ellipse(bx, by + 9, 8, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#f97316"; // Safety vest
+    ctx.beginPath();
+    ctx.arc(bx, by, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#facc15"; // Hard hat
+    ctx.beginPath();
+    ctx.arc(bx, by - 7, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Cold Air Spill Frost/Mist Puffs at AC Room Doors
+  for (const puff of state.doorPuffs) {
+    const alpha = Math.max(0, 1 - puff.age / puff.maxAge) * 0.55;
+    const rad = 8 + (puff.age / puff.maxAge) * 24;
+    ctx.fillStyle = `rgba(186, 230, 253, ${alpha.toFixed(2)})`;
+    ctx.beginPath();
+    ctx.arc(puff.x * s + s / 2, puff.y * s + s / 2, rad, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   // 5. Roof Visibility Toggle

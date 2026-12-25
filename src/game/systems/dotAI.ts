@@ -1,7 +1,9 @@
 import { soundEngine } from "../audio/soundEngine";
 import { CROP_INFO } from "../data/catalog";
 import { CropType, GameState, ItemId, Tile } from "../types";
+import { completeBlueprint, totalOutdoorStock } from "./logistics";
 import { findPath } from "./pathfinding";
+import { triggerDoorThermalSpill } from "./solarAndThermal";
 
 function findItemTile(state: GameState, itemId: ItemId): Tile | null {
   let best: Tile | null = null;
@@ -188,9 +190,34 @@ export function stepDotAI(state: GameState, deltaMinutes: number): void {
       dot.x = next.x;
       dot.y = next.y;
       dot.path.shift();
+      const tile = state.tiles[Math.round(dot.y)]?.[Math.round(dot.x)];
+      if (tile && tile.wall === "door") {
+        triggerDoorThermalSpill(state, tile.x, tile.y);
+      }
     } else {
       dot.x += (dx / dist) * step;
       dot.y += (dy / dist) * step;
+    }
+    return;
+  }
+
+  // Autonomous construction work when standing at a blueprint
+  if (dot.activity === "building_blueprint" && dot.targetBlueprintId) {
+    const bp = state.blueprints.find((b) => b.id === dot.targetBlueprintId);
+    if (!bp) {
+      dot.activity = "idle";
+      dot.targetBlueprintId = null;
+      return;
+    }
+    dot.activityLabel = `Membangun ${bp.label}`;
+    bp.progress += deltaMinutes * 2.8;
+    if (state.tickCount % 30 === 0) soundEngine.playHammer();
+    if (bp.progress >= 100) {
+      completeBlueprint(state, bp);
+      dot.activity = "idle";
+      dot.targetBlueprintId = null;
+      dot.thought = `Selesai membangun ${bp.label}!`;
+      dot.thoughtType = "ok";
     }
     return;
   }
@@ -236,13 +263,24 @@ export function stepDotAI(state: GameState, deltaMinutes: number): void {
       case "harvesting_crop":
         dot.activityLabel = "Memanen sayur segar";
         break;
+      case "hauling_material":
+        dot.activityLabel = "Mengangkut material ke gudang";
+        break;
       default:
         break;
     }
 
     if (dot.activityTimer <= 0) {
-      // Apply end-of-action crop effects
-      if (dot.activity === "watering_crop" && dot.targetCropPos) {
+      if (dot.activity === "hauling_material") {
+        state.materialsWarehouse.semen += state.materialsOutdoor.semen;
+        state.materialsWarehouse.pasir += state.materialsOutdoor.pasir;
+        state.materialsWarehouse.bata_merah += state.materialsOutdoor.bata_merah;
+        state.materialsWarehouse.kabel += state.materialsOutdoor.kabel;
+        state.materialsOutdoor = { semen: 0, pasir: 0, bata_merah: 0, kabel: 0 };
+        dot.thought = "Material dari mobil pikap sudah masuk gudang.";
+        dot.thoughtType = "ok";
+        soundEngine.playPlace();
+      } else if (dot.activity === "watering_crop" && dot.targetCropPos) {
         const ct = state.tiles[dot.targetCropPos.y]?.[dot.targetCropPos.x];
         if (ct && ct.crop) {
           ct.crop.moisture = 100;
@@ -367,6 +405,31 @@ export function stepDotAI(state: GameState, deltaMinutes: number): void {
           return;
         }
       }
+    }
+  }
+
+  // Autonomous material hauling from front gate to warehouse
+  if (totalOutdoorStock(state.materialsOutdoor) > 0) {
+    const p = findPath(state, dot.x, dot.y, 16, 18);
+    if (p.length > 0 || Math.hypot(dot.x - 16, dot.y - 18) < 1.5) {
+      dot.path = p;
+      dot.activity = "hauling_material";
+      dot.activityLabel = "Mengangkut material ke gudang";
+      dot.activityTimer = 16;
+      return;
+    }
+  }
+
+  // Autonomous construction of queued blueprints
+  if (state.blueprints.length > 0) {
+    const bp = state.blueprints[0];
+    const p = findPath(state, dot.x, dot.y, bp.x, bp.y);
+    if (p.length > 0 || Math.hypot(dot.x - bp.x, dot.y - bp.y) < 1.5) {
+      dot.path = p;
+      dot.activity = "building_blueprint";
+      dot.activityLabel = `Menuju cetak biru ${bp.label}`;
+      dot.targetBlueprintId = bp.id;
+      return;
     }
   }
 
